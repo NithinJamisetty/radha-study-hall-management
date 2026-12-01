@@ -1,15 +1,23 @@
 # Netlify Configuration for Radha Study Hall Management
-# This informs Netlify of the base directory, build command, and publish directory
+# This informs Netlify of the base directory, build command, functions directory, and publish directory
 
 [build]
   base = "frontend"
   publish = "dist"
   command = "npm run build"
+  functions = "netlify/functions"
 
 [build.environment]
   NODE_VERSION = "20"
 
-# Redirect all routing to index.html for React SPA
+# Route auth API calls directly to Netlify Serverless Function before SPA fallback
+[[redirects]]
+  from = "/api/auth/*"
+  to = "/.netlify/functions/auth/:splat"
+  status = 200
+  force = true
+
+# Redirect all other routing to index.html for React SPA
 [[redirects]]
   from = "/*"
   to = "/index.html"

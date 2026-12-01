@@ -26,16 +26,41 @@ public class AuthSessionService {
     }
 
     public synchronized AdminSecurityConfig getOrCreateConfig() {
-        return repo.findById(CONFIG_ID).orElseGet(() -> {
-            AdminSecurityConfig cfg = new AdminSecurityConfig();
-            cfg.setId(CONFIG_ID);
-            cfg.setUsername("admin");
-            cfg.setTotpSecret(totpService.generateTotpSecret());
-            cfg.setSessionSigningSecret(totpService.generateSessionSigningSecret());
-            cfg.setTotpEnabled(true);
-            cfg.setSetupCompleted(false);
-            return repo.save(cfg);
+        AdminSecurityConfig cfg = repo.findById(CONFIG_ID).orElseGet(() -> {
+            AdminSecurityConfig created = new AdminSecurityConfig();
+            created.setId(CONFIG_ID);
+            created.setUsername("admin");
+            created.setTotpSecret(totpService.generateTotpSecret());
+            created.setSessionSigningSecret(totpService.generateSessionSigningSecret());
+            created.setTotpEnabled(true);
+            created.setSetupCompleted(false);
+            return repo.save(created);
         });
+
+        String envPassHash = System.getenv("RADHA_ADMIN_PASS_HASH");
+        String envTotpSecret = System.getenv("RADHA_ADMIN_TOTP_SECRET");
+        String envSessionSecret = System.getenv("RADHA_SESSION_SECRET");
+
+        boolean changed = false;
+        if (envPassHash != null && !envPassHash.isBlank() && !envPassHash.equals(cfg.getPasswordHash())) {
+            cfg.setPasswordHash(envPassHash.trim());
+            cfg.setSetupCompleted(true);
+            changed = true;
+        }
+        if (envTotpSecret != null && !envTotpSecret.isBlank() && !envTotpSecret.trim().equals(cfg.getTotpSecret())) {
+            cfg.setTotpSecret(envTotpSecret.trim().toUpperCase());
+            cfg.setTotpEnabled(true);
+            changed = true;
+        }
+        if (envSessionSecret != null && !envSessionSecret.isBlank() && !envSessionSecret.trim().equals(cfg.getSessionSigningSecret())) {
+            cfg.setSessionSigningSecret(envSessionSecret.trim());
+            changed = true;
+        }
+        if (changed) {
+            cfg.setUpdatedAt(Instant.now());
+            return repo.save(cfg);
+        }
+        return cfg;
     }
 
     public boolean isRequestAuthenticated(HttpServletRequest request) {

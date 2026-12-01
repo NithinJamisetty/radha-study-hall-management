@@ -19,6 +19,7 @@ export interface AuthStatus {
   setupRequired: boolean;
   username: string;
   totpEnabled: boolean;
+  lockFinalized?: boolean;
   lockedUntilEpochMs?: number;
 }
 
@@ -91,7 +92,8 @@ export interface DailyReportItem {
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
 let unauthorizedHandler: (() => void) | null = null;
-let backendAvailable = true;
+let authServerAvailable = true;
+let dataBackendAvailable = true;
 
 function isJsonResponse(res: Response): boolean {
   const ct = res.headers.get('content-type') || '';
@@ -103,7 +105,7 @@ async function apiFetch(path: string, init: RequestInit = {}): Promise<Response>
     ...init,
     credentials: 'include'
   });
-  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler && backendAvailable) {
+  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler && dataBackendAvailable) {
     unauthorizedHandler();
   }
   return res;
@@ -115,7 +117,11 @@ export const api = {
   },
 
   isBackendAvailable() {
-    return backendAvailable;
+    return dataBackendAvailable;
+  },
+
+  isAuthServerAvailable() {
+    return authServerAvailable;
   },
 
   onUnauthorized(cb: (() => void) | null) {
@@ -126,13 +132,22 @@ export const api = {
     try {
       const res = await apiFetch('/auth/status');
       if (res.ok && isJsonResponse(res)) {
-        backendAvailable = true;
-        return await res.json();
+        const data = await res.json();
+        // Netlify Function returns serverEnvConfigured boolean; Spring Boot does not
+        if (data.serverEnvConfigured === false) {
+          authServerAvailable = false;
+          dataBackendAvailable = false;
+          return getStandaloneAuthStatus();
+        }
+        authServerAvailable = true;
+        dataBackendAvailable = data.serverEnvConfigured !== true;
+        return data;
       }
     } catch {
       // backend unreachable (static Netlify mode)
     }
-    backendAvailable = false;
+    authServerAvailable = false;
+    dataBackendAvailable = false;
     return getStandaloneAuthStatus();
   },
 
@@ -141,20 +156,20 @@ export const api = {
     manualKey: string;
     otpauthUri: string;
   }> {
-    if (backendAvailable) {
+    if (authServerAvailable) {
       const res = await apiFetch('/auth/setup-info');
       if (isJsonResponse(res)) {
         const data = await res.json();
         if (!res.ok) throw new Error(data.error || 'Failed to load Authenticator setup');
         return data;
       }
-      backendAvailable = false;
+      authServerAvailable = false;
     }
     return getStandaloneSetupInfo();
   },
 
   async authCompleteSetup(password: string, totpCode: string, overrideSecret?: string) {
-    if (backendAvailable) {
+    if (authServerAvailable) {
       try {
         const res = await apiFetch('/auth/complete-setup', {
           method: 'POST',
@@ -169,13 +184,13 @@ export const api = {
       } catch (err) {
         if (err instanceof Error && !err.message.includes('fetch')) throw err;
       }
-      backendAvailable = false;
+      authServerAvailable = false;
     }
     return completeStandaloneSetup(password, totpCode, overrideSecret);
   },
 
   async authLogin(password: string, totpCode: string, rememberMe: boolean) {
-    if (backendAvailable) {
+    if (authServerAvailable) {
       try {
         const res = await apiFetch('/auth/login', {
           method: 'POST',
@@ -190,14 +205,14 @@ export const api = {
       } catch (err) {
         if (err instanceof Error && !err.message.includes('fetch')) throw err;
       }
-      backendAvailable = false;
+      authServerAvailable = false;
     }
     return loginStandalone(password, totpCode, rememberMe);
   },
 
   async authLogout() {
     logoutStandalone();
-    if (backendAvailable) {
+    if (authServerAvailable) {
       try {
         await apiFetch('/auth/logout', { method: 'POST' });
       } catch {
@@ -207,18 +222,22 @@ export const api = {
   },
 
   async getSeatsFromServer() {
-    if (!backendAvailable) {
+    if (!dataBackendAvailable) {
       throw new Error('STANDALONE_MODE');
     }
     const res = await apiFetch('/seats');
     if (!res.ok || !isJsonResponse(res)) {
+      if (isJsonResponse(res) === false && res.ok) {
+        dataBackendAvailable = false;
+        throw new Error('STANDALONE_MODE');
+      }
       throw new Error('Unauthorized or failed to load seats');
     }
     return res.json();
   },
 
   async assignSeatOnServer(seatNumber: number, occupant: Record<string, unknown>) {
-    if (!backendAvailable) {
+    if (!dataBackendAvailable) {
       throw new Error('STANDALONE_MODE');
     }
     const res = await apiFetch(`/seats/${seatNumber}/assign`, {
@@ -231,7 +250,7 @@ export const api = {
   },
 
   async vacateSeatOnServer(seatNumber: number) {
-    if (!backendAvailable) {
+    if (!dataBackendAvailable) {
       throw new Error('STANDALONE_MODE');
     }
     const res = await apiFetch(`/seats/${seatNumber}/vacate`, { method: 'POST' });
@@ -240,7 +259,7 @@ export const api = {
   },
 
   async resetSeatsOnServer() {
-    if (!backendAvailable) {
+    if (!dataBackendAvailable) {
       throw new Error('STANDALONE_MODE');
     }
     const res = await apiFetch('/seats/reset', { method: 'POST' });
@@ -279,7 +298,7 @@ export const api = {
   },
 
   async getDashboardStats(): Promise<DashboardStats> {
-    if (backendAvailable) {
+    if (dataBackendAvailable) {
       const res = await apiFetch('/dashboard/stats');
       if (res.ok && isJsonResponse(res)) {
         return await res.json();

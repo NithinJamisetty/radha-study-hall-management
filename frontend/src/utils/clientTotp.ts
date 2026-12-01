@@ -68,7 +68,7 @@ async function derivePbkdf2(password: string, salt: Uint8Array): Promise<string>
   const enc = new TextEncoder().encode(password);
   const keyMaterial = await crypto.subtle.importKey('raw', enc, 'PBKDF2', false, ['deriveBits']);
   const bits = await crypto.subtle.deriveBits(
-    { name: 'PBKDF2', salt: salt as BufferSource, iterations: 120000, hash: 'SHA-256' },
+    { name: 'PBKDF2', salt: salt as BufferSource, iterations: 210000, hash: 'SHA-256' },
     keyMaterial,
     256
   );
@@ -182,6 +182,8 @@ export async function completeStandaloneSetup(
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await derivePbkdf2(password, salt);
+  const passHashCombined = `${bytesToB64(salt)}:${hash}`;
+  const sessionSecret = encodeBase32(crypto.getRandomValues(new Uint8Array(24)));
 
   cfg.totpSecret = activeSecret;
   cfg.passwordSaltB64 = bytesToB64(salt);
@@ -191,7 +193,15 @@ export async function completeStandaloneSetup(
 
   const sess = JSON.stringify({ exp: Date.now() + 30 * 24 * 60 * 60 * 1000 });
   localStorage.setItem(VAULT_SESSION_KEY, sess);
-  return { authenticated: true, username: cfg.username };
+  return {
+    authenticated: true,
+    username: cfg.username,
+    envExport: {
+      RADHA_ADMIN_TOTP_SECRET: activeSecret,
+      RADHA_ADMIN_PASS_HASH: passHashCombined,
+      RADHA_SESSION_SECRET: sessionSecret
+    }
+  };
 }
 
 export function resetStandaloneVault() {

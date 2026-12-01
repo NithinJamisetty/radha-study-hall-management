@@ -43,6 +43,12 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
   const [existingKeyInput, setExistingKeyInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const [envExport, setEnvExport] = useState<{
+    RADHA_ADMIN_TOTP_SECRET: string;
+    RADHA_ADMIN_PASS_HASH: string;
+    RADHA_SESSION_SECRET: string;
+  } | null>(null);
+  const [copiedEnv, setCopiedEnv] = useState(false);
   const isStandalone = !api.isBackendAvailable();
 
   useEffect(() => {
@@ -95,12 +101,19 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
 
     setSubmitting(true);
     try {
-      await api.authCompleteSetup(
+      const result = await api.authCompleteSetup(
         password,
         totpCode.trim(),
         useExistingKey ? existingKeyInput : undefined
       );
-      onAuthenticated();
+      setPassword('');
+      setConfirmPassword('');
+      setTotpCode('');
+      if (result?.envExport) {
+        setEnvExport(result.envExport);
+      } else {
+        onAuthenticated();
+      }
     } catch (err: any) {
       setErrorMsg(err?.message || 'Verification failed. Check code and try again.');
     } finally {
@@ -172,7 +185,66 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
             </div>
           )}
 
-          {isSetup ? (
+          {envExport ? (
+            <div className="space-y-4">
+              <div className="p-4 rounded-2xl bg-emerald-50 border border-emerald-200 space-y-1.5">
+                <h2 className="text-sm font-bold text-emerald-950 flex items-center gap-2">
+                  <ShieldCheck className="w-4 h-4 text-emerald-600" />
+                  1-Admin Authenticator Created!
+                </h2>
+                <p className="text-xs text-emerald-900 leading-relaxed">
+                  To make <strong>this exact Password &amp; Google Authenticator</strong> final across{' '}
+                  <strong>every mobile &amp; browser</strong> on Netlify (and never show QR Setup again), add these 3 Environment Variables in Netlify once and redeploy:
+                </p>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-900 text-emerald-200 font-mono text-[11px] space-y-2 break-all">
+                <div>
+                  <span className="text-slate-400">RADHA_ADMIN_TOTP_SECRET=</span>
+                  {envExport.RADHA_ADMIN_TOTP_SECRET}
+                </div>
+                <div>
+                  <span className="text-slate-400">RADHA_ADMIN_PASS_HASH=</span>
+                  {envExport.RADHA_ADMIN_PASS_HASH}
+                </div>
+                <div>
+                  <span className="text-slate-400">RADHA_SESSION_SECRET=</span>
+                  {envExport.RADHA_SESSION_SECRET}
+                </div>
+              </div>
+
+              <button
+                type="button"
+                onClick={() => {
+                  const txt = `RADHA_ADMIN_TOTP_SECRET=${envExport.RADHA_ADMIN_TOTP_SECRET}\nRADHA_ADMIN_PASS_HASH=${envExport.RADHA_ADMIN_PASS_HASH}\nRADHA_SESSION_SECRET=${envExport.RADHA_SESSION_SECRET}`;
+                  navigator.clipboard.writeText(txt);
+                  setCopiedEnv(true);
+                  setTimeout(() => setCopiedEnv(false), 2500);
+                }}
+                className="w-full py-2.5 bg-slate-100 hover:bg-slate-200 text-slate-900 text-xs font-bold rounded-xl flex items-center justify-center gap-2 cursor-pointer"
+              >
+                {copiedEnv ? (
+                  <Check className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <Copy className="w-4 h-4" />
+                )}
+                <span>{copiedEnv ? 'Copied All 3 Keys!' : 'Copy All 3 Netlify Env Vars'}</span>
+              </button>
+
+              <p className="text-[11px] text-slate-500 leading-relaxed">
+                Netlify Dashboard &rarr; Site configuration &rarr; Environment variables &rarr; Import / Add &rarr; Deploys &rarr; Trigger deploy.
+              </p>
+
+              <button
+                type="button"
+                onClick={onAuthenticated}
+                className="w-full py-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-sm flex items-center justify-center gap-2 cursor-pointer"
+              >
+                <span>Done, Enter Dashboard</span>
+                <ArrowRight className="w-4 h-4" />
+              </button>
+            </div>
+          ) : isSetup ? (
             <form onSubmit={handleSetupSubmit} className="space-y-4">
               {/* Step 1: Google Authenticator QR */}
               <div className="p-4 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-3">
