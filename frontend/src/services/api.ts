@@ -6,6 +6,13 @@ import {
   compileReportMarkdown
 } from './localAiEngine.ts';
 import { fetchOpenAiModelResponse } from './openModelService.ts';
+import {
+  getStandaloneAuthStatus,
+  getStandaloneSetupInfo,
+  completeStandaloneSetup,
+  loginStandalone,
+  logoutStandalone
+} from '../utils/clientTotp.ts';
 
 export interface AuthStatus {
   authenticated: boolean;
@@ -84,13 +91,19 @@ export interface DailyReportItem {
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
 let unauthorizedHandler: (() => void) | null = null;
+let backendAvailable = true;
+
+function isJsonResponse(res: Response): boolean {
+  const ct = res.headers.get('content-type') || '';
+  return ct.includes('application/json');
+}
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const res = await fetch(`${API_BASE}${path}`, {
     ...init,
     credentials: 'include'
   });
-  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler) {
+  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler && backendAvailable) {
     unauthorizedHandler();
   }
   return res;
@@ -101,16 +114,26 @@ export const api = {
     return API_BASE;
   },
 
+  isBackendAvailable() {
+    return backendAvailable;
+  },
+
   onUnauthorized(cb: (() => void) | null) {
     unauthorizedHandler = cb;
   },
 
   async authGetStatus(): Promise<AuthStatus> {
-    const res = await apiFetch('/auth/status');
-    if (!res.ok) {
-      throw new Error('Unable to check authentication status');
+    try {
+      const res = await apiFetch('/auth/status');
+      if (res.ok && isJsonResponse(res)) {
+        backendAvailable = true;
+        return await res.json();
+      }
+    } catch {
+      // backend unreachable (static Netlify mode)
     }
-    return res.json();
+    backendAvailable = false;
+    return getStandaloneAuthStatus();
   },
 
   async authGetSetupInfo(): Promise<{
@@ -118,69 +141,110 @@ export const api = {
     manualKey: string;
     otpauthUri: string;
   }> {
-    const res = await apiFetch('/auth/setup-info');
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Failed to load Authenticator setup');
-    return data;
+    if (backendAvailable) {
+      const res = await apiFetch('/auth/setup-info');
+      if (isJsonResponse(res)) {
+        const data = await res.json();
+        if (!res.ok) throw new Error(data.error || 'Failed to load Authenticator setup');
+        return data;
+      }
+      backendAvailable = false;
+    }
+    return getStandaloneSetupInfo();
   },
 
   async authCompleteSetup(password: string, totpCode: string) {
-    const res = await apiFetch('/auth/complete-setup', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password, totpCode })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Setup failed');
-    return data;
+    if (backendAvailable) {
+      try {
+        const res = await apiFetch('/auth/complete-setup', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, totpCode })
+        });
+        if (isJsonResponse(res)) {
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Setup failed');
+          return data;
+        }
+      } catch (err) {
+        if (err instanceof Error && !err.message.includes('fetch')) throw err;
+      }
+      backendAvailable = false;
+    }
+    return completeStandaloneSetup(password, totpCode);
   },
 
   async authLogin(password: string, totpCode: string, rememberMe: boolean) {
-    const res = await apiFetch('/auth/login', {
-      method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
-      body: JSON.stringify({ password, totpCode, rememberMe })
-    });
-    const data = await res.json();
-    if (!res.ok) throw new Error(data.error || 'Invalid credentials');
-    return data;
+    if (backendAvailable) {
+      try {
+        const res = await apiFetch('/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ password, totpCode, rememberMe })
+        });
+        if (isJsonResponse(res)) {
+          const data = await res.json();
+          if (!res.ok) throw new Error(data.error || 'Invalid credentials');
+          return data;
+        }
+      } catch (err) {
+        if (err instanceof Error && !err.message.includes('fetch')) throw err;
+      }
+      backendAvailable = false;
+    }
+    return loginStandalone(password, totpCode, rememberMe);
   },
 
   async authLogout() {
-    try {
-      await apiFetch('/auth/logout', { method: 'POST' });
-    } catch {
-      // ignore network error during logout
+    logoutStandalone();
+    if (backendAvailable) {
+      try {
+        await apiFetch('/auth/logout', { method: 'POST' });
+      } catch {
+        // ignore network error during logout
+      }
     }
   },
 
   async getSeatsFromServer() {
+    if (!backendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
     const res = await apiFetch('/seats');
-    if (!res.ok) {
+    if (!res.ok || !isJsonResponse(res)) {
       throw new Error('Unauthorized or failed to load seats');
     }
     return res.json();
   },
 
   async assignSeatOnServer(seatNumber: number, occupant: Record<string, unknown>) {
+    if (!backendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
     const res = await apiFetch(`/seats/${seatNumber}/assign`, {
       method: 'PUT',
       headers: { 'Content-Type': 'application/json' },
       body: JSON.stringify(occupant)
     });
-    if (!res.ok) throw new Error('Failed to assign seat');
+    if (!res.ok || !isJsonResponse(res)) throw new Error('Failed to assign seat');
     return res.json();
   },
 
   async vacateSeatOnServer(seatNumber: number) {
+    if (!backendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
     const res = await apiFetch(`/seats/${seatNumber}/vacate`, { method: 'POST' });
-    if (!res.ok) throw new Error('Failed to vacate seat');
+    if (!res.ok || !isJsonResponse(res)) throw new Error('Failed to vacate seat');
     return res.json();
   },
 
   async resetSeatsOnServer() {
+    if (!backendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
     const res = await apiFetch('/seats/reset', { method: 'POST' });
-    if (!res.ok) throw new Error('Failed to reset seats');
+    if (!res.ok || !isJsonResponse(res)) throw new Error('Failed to reset seats');
     return res.json();
   },
 
@@ -215,12 +279,14 @@ export const api = {
   },
 
   async getDashboardStats(): Promise<DashboardStats> {
-    const res = await apiFetch('/dashboard/stats');
-    if (res.ok) {
-      return await res.json();
-    }
-    if (res.status === 401) {
-      throw new Error('Unauthorized');
+    if (backendAvailable) {
+      const res = await apiFetch('/dashboard/stats');
+      if (res.ok && isJsonResponse(res)) {
+        return await res.json();
+      }
+      if (res.status === 401) {
+        throw new Error('Unauthorized');
+      }
     }
     return getLocalDashboardStats();
   },
