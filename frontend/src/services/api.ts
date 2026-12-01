@@ -153,7 +153,7 @@ export const api = {
     return getStandaloneSetupInfo();
   },
 
-  async authCompleteSetup(password: string, totpCode: string) {
+  async authCompleteSetup(password: string, totpCode: string, overrideSecret?: string) {
     if (backendAvailable) {
       try {
         const res = await apiFetch('/auth/complete-setup', {
@@ -171,7 +171,7 @@ export const api = {
       }
       backendAvailable = false;
     }
-    return completeStandaloneSetup(password, totpCode);
+    return completeStandaloneSetup(password, totpCode, overrideSecret);
   },
 
   async authLogin(password: string, totpCode: string, rememberMe: boolean) {

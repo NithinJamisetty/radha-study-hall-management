@@ -13,6 +13,7 @@ import {
   RefreshCw
 } from 'lucide-react';
 import { generateQrMatrix } from '../utils/qrSvg.ts';
+import { resetStandaloneVault } from '../utils/clientTotp.ts';
 import { api, AuthStatus } from '../services/api.ts';
 
 interface SecurityAuthScreenProps {
@@ -38,8 +39,11 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
     otpauthUri: string;
   } | null>(null);
   const [copiedKey, setCopiedKey] = useState(false);
+  const [useExistingKey, setUseExistingKey] = useState(false);
+  const [existingKeyInput, setExistingKeyInput] = useState('');
   const [submitting, setSubmitting] = useState(false);
   const [errorMsg, setErrorMsg] = useState<string | null>(null);
+  const isStandalone = !api.isBackendAvailable();
 
   useEffect(() => {
     if (!isSetup) return;
@@ -91,7 +95,11 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
 
     setSubmitting(true);
     try {
-      await api.authCompleteSetup(password, totpCode.trim());
+      await api.authCompleteSetup(
+        password,
+        totpCode.trim(),
+        useExistingKey ? existingKeyInput : undefined
+      );
       onAuthenticated();
     } catch (err: any) {
       setErrorMsg(err?.message || 'Verification failed. Check code and try again.');
@@ -182,12 +190,18 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
                   <div className="flex flex-col items-center gap-2.5">
                     <div className="p-3 bg-white rounded-2xl border border-slate-200 shadow-2xs">
                       <svg
-                        viewBox={`0 0 ${qrMatrix.length} ${qrMatrix.length}`}
+                        viewBox={`-2 -2 ${qrMatrix.length + 4} ${qrMatrix.length + 4}`}
                         className="w-40 h-40"
                         shapeRendering="crispEdges"
                         aria-label="Google Authenticator Setup QR Code"
                       >
-                        <rect width={qrMatrix.length} height={qrMatrix.length} fill="#ffffff" />
+                        <rect
+                          x={-2}
+                          y={-2}
+                          width={qrMatrix.length + 4}
+                          height={qrMatrix.length + 4}
+                          fill="#ffffff"
+                        />
                         {qrMatrix.map((row, r) =>
                           row.map((dark, c) =>
                             dark ? (
@@ -214,7 +228,7 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
                   </div>
                 )}
 
-                {formattedManualKey && (
+                {formattedManualKey && !useExistingKey && (
                   <div className="flex items-center justify-between gap-2 p-2.5 bg-white rounded-xl border border-slate-200 text-[11px]">
                     <div className="min-w-0">
                       <span className="text-[10px] font-bold text-slate-400 block uppercase">
@@ -236,6 +250,29 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
                       )}
                       {copiedKey ? 'Copied' : 'Copy'}
                     </button>
+                  </div>
+                )}
+
+                {isStandalone && (
+                  <div className="pt-1">
+                    <button
+                      type="button"
+                      onClick={() => setUseExistingKey((v) => !v)}
+                      className="text-[11px] font-semibold text-slate-600 hover:text-emerald-700 underline cursor-pointer"
+                    >
+                      {useExistingKey
+                        ? 'Generate a new QR code instead'
+                        : 'Already have your Setup Key in Google Authenticator? Enter it here'}
+                    </button>
+                    {useExistingKey && (
+                      <input
+                        type="text"
+                        value={existingKeyInput}
+                        onChange={(e) => setExistingKeyInput(e.target.value)}
+                        placeholder="Paste existing Base32 Setup Key (e.g., JBSW Y3DP...)"
+                        className="mt-2 w-full px-3 py-2 text-xs font-mono bg-white border border-slate-200 rounded-xl focus:outline-none focus:border-emerald-500"
+                      />
+                    )}
                   </div>
                 )}
               </div>
@@ -358,7 +395,7 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
                   onChange={(e) => setRememberMe(e.target.checked)}
                   className="rounded border-slate-300 text-emerald-600 focus:ring-emerald-500"
                 />
-                <span>Keep this trusted browser signed in for 14 days</span>
+                <span>Keep this trusted browser signed in for 30 days</span>
               </label>
 
               <button
@@ -369,11 +406,34 @@ export const SecurityAuthScreen: React.FC<SecurityAuthScreenProps> = ({
                 <span>{submitting ? 'Verifying...' : 'Unlock Radha Study Hall'}</span>
                 <ArrowRight className="w-4 h-4" />
               </button>
+
+              {isStandalone && (
+                <div className="text-center">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (
+                        confirm(
+                          'Reset Authenticator & password for this browser so you can scan a new QR code?'
+                        )
+                      ) {
+                        resetStandaloneVault();
+                        window.location.reload();
+                      }
+                    }}
+                    className="text-[11px] text-slate-500 hover:text-rose-600 underline cursor-pointer"
+                  >
+                    Reset Authenticator on this browser
+                  </button>
+                </div>
+              )}
             </form>
           )}
 
           <p className="text-[11px] text-center text-slate-400 leading-relaxed pt-1 border-t border-slate-100">
-            Student data is stored securely on your backend and blocked behind signed HttpOnly sessions + TOTP 2FA.
+            {isStandalone
+              ? 'Browser Vault Mode (Netlify static hosting): saved once per browser/device. Keep "signed in" checked to stay unlocked.'
+              : 'Student data is stored securely on your backend and blocked behind signed HttpOnly sessions + TOTP 2FA.'}
           </p>
         </div>
       </div>

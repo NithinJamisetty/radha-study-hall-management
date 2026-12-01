@@ -163,25 +163,41 @@ export function getStandaloneSetupInfo() {
   };
 }
 
-export async function completeStandaloneSetup(password: string, totpCode: string) {
+export async function completeStandaloneSetup(
+  password: string,
+  totpCode: string,
+  overrideSecret?: string
+) {
   const cfg = getOrCreateLocalVault();
   if (cfg.setupCompleted) throw new Error('Setup already completed.');
   if (password.length < 8) throw new Error('Password must be at least 8 characters.');
 
-  const ok = await verifyTotpWebCrypto(cfg.totpSecret, totpCode);
+  const normalizedOverride = overrideSecret
+    ? overrideSecret.toUpperCase().replace(/[^A-Z2-7]/g, '')
+    : '';
+  const activeSecret = normalizedOverride.length >= 16 ? normalizedOverride : cfg.totpSecret;
+
+  const ok = await verifyTotpWebCrypto(activeSecret, totpCode);
   if (!ok) throw new Error('Invalid 6-digit Google Authenticator code.');
 
   const salt = crypto.getRandomValues(new Uint8Array(16));
   const hash = await derivePbkdf2(password, salt);
 
+  cfg.totpSecret = activeSecret;
   cfg.passwordSaltB64 = bytesToB64(salt);
   cfg.passwordHashB64 = hash;
   cfg.setupCompleted = true;
   localStorage.setItem(VAULT_STORAGE_KEY, JSON.stringify(cfg));
 
-  const sess = JSON.stringify({ exp: Date.now() + 14 * 24 * 60 * 60 * 1000 });
+  const sess = JSON.stringify({ exp: Date.now() + 30 * 24 * 60 * 60 * 1000 });
   localStorage.setItem(VAULT_SESSION_KEY, sess);
   return { authenticated: true, username: cfg.username };
+}
+
+export function resetStandaloneVault() {
+  localStorage.removeItem(VAULT_STORAGE_KEY);
+  localStorage.removeItem(VAULT_SESSION_KEY);
+  sessionStorage.removeItem(VAULT_SESSION_KEY);
 }
 
 export async function loginStandalone(password: string, totpCode: string, rememberMe: boolean) {
@@ -198,7 +214,7 @@ export async function loginStandalone(password: string, totpCode: string, rememb
     throw new Error('Invalid password or Google Authenticator code.');
   }
 
-  const maxAgeMs = rememberMe ? 14 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
+  const maxAgeMs = rememberMe ? 30 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
   const sess = JSON.stringify({ exp: Date.now() + maxAgeMs });
   if (rememberMe) {
     localStorage.setItem(VAULT_SESSION_KEY, sess);
