@@ -25,8 +25,8 @@ export const INITIAL_JARVIS_KNOWLEDGE: JarvisMemory[] = [
     id: 'mem-base-1',
     category: 'facility',
     title: 'Study Hall Name & Capacity',
-    content: 'Radha Study Hall has a total capacity of 220 seats, currently serving 185 active students across air-conditioned cabins and quiet zones.',
-    rawInstruction: 'Radha Study Hall total capacity is 220 seats with 185 active students.',
+    content: 'Radha Study Hall has a total capacity of 100 seats (55 AC seats and 45 Non-AC seats).',
+    rawInstruction: 'Radha Study Hall total capacity is 100 seats: 55 AC and 45 Non-AC.',
     learnedAt: new Date().toISOString()
   },
   {
@@ -504,8 +504,8 @@ function handleJarvisCalculation(text: string, lower: string): ChatResponse {
 
 📊 *Context for Radha Study Hall:*
 • Current Active Students: **${stats.totalActiveStudents}**
-• Total Seat Capacity: **220 seats**
-• At ₹${b.toLocaleString()} per student across 220 full capacity, your maximum monthly gross revenue is **₹${(220 * b).toLocaleString()}**!`,
+• Total Seat Capacity: **100 seats (55 AC + 45 Non-AC)**
+• At ₹${b.toLocaleString()} per student across 100 full capacity, your maximum monthly gross revenue is **₹${(100 * b).toLocaleString()}**!`,
       intent: 'CALCULATION',
       isCorrection: false,
       extracted: {},
@@ -514,18 +514,18 @@ function handleJarvisCalculation(text: string, lower: string): ChatResponse {
   }
 
   // Occupancy calculation
-  const occupancyPct = ((stats.totalActiveStudents / 220) * 100).toFixed(1);
+  const occupancyPct = ((stats.totalActiveStudents / 100) * 100).toFixed(1);
   return {
     messageId: 'msg-' + Date.now(),
     reply: `📊 **Radha Study Hall Occupancy & Revenue Analysis:**
 
 • **Total Active Students:** ${stats.totalActiveStudents}
-• **Total Hall Capacity:** 220 seats
+• **Total Hall Capacity:** 100 seats (55 AC + 45 Non-AC)
 • **Current Occupancy Rate:** **${occupancyPct}%**
-• **Vacant Seats Available:** ${Math.max(0, 220 - stats.totalActiveStudents)} seats
+• **Vacant Seats Available:** ${Math.max(0, 100 - stats.totalActiveStudents)} seats
 • **Today's Fee Collections:** ₹${stats.todayFeeCollected.toLocaleString()} (${stats.todayFeePaidCount} students)
 
-💡 *Tip: Filling the remaining ${220 - stats.totalActiveStudents} seats at an average fee of ₹1,800 will yield an extra ₹${((220 - stats.totalActiveStudents) * 1800).toLocaleString()}/month!*`,
+💡 *Tip: Filling the remaining ${Math.max(0, 100 - stats.totalActiveStudents)} seats at an average fee of ₹1,800 will yield an extra ₹${(Math.max(0, 100 - stats.totalActiveStudents) * 1800).toLocaleString()}/month!*`,
     intent: 'CALCULATION',
     isCorrection: false,
     extracted: {},

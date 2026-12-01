@@ -1,6 +1,11 @@
-const CACHE_NAME = 'studyhall-pwa-v2';
+const CACHE_NAME = 'studyhall-pwa-v4';
 
-self.addEventListener('install', (event) => {
+let autoAlertsEnabled = true;
+let scheduledMessages = {};
+let lastSwNotifiedKey = '';
+let swTimer = null;
+
+self.addEventListener('install', () => {
   self.skipWaiting();
 });
 
@@ -9,7 +14,6 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  // Let network handle dynamic API requests
   if (event.request.url.includes('/api/')) {
     return;
   }
@@ -18,7 +22,6 @@ self.addEventListener('fetch', (event) => {
   );
 });
 
-// Mobile Push / Notification Handlers for Radha Jarvis
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
   event.waitUntil(
@@ -35,15 +38,90 @@ self.addEventListener('notificationclick', (event) => {
   );
 });
 
-// Allow webpage to instruct ServiceWorker to display mobile system notification
+function checkAndShowScheduledNotification(forceCurrentHour = false) {
+  if (!autoAlertsEnabled || !self.registration) return;
+  const now = new Date();
+  const hour = now.getHours();
+  const minute = now.getMinutes();
+
+  if (!forceCurrentHour && minute !== 0) return;
+
+  const today = now.toISOString().split('T')[0];
+  const key = `${today}-${hour}`;
+  if (lastSwNotifiedKey === key) return;
+
+  const entry = scheduledMessages[hour];
+  if (entry) {
+    lastSwNotifiedKey = key;
+    return self.registration.showNotification(entry.title, {
+      body: entry.body,
+      tag: `jarvis-hour-${hour}`,
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      vibrate: [180, 90, 180]
+    });
+  }
+}
+
+function startSwBackgroundCheck() {
+  if (swTimer) clearInterval(swTimer);
+  swTimer = setInterval(() => {
+    checkAndShowScheduledNotification(false);
+  }, 30000);
+}
+
+// Browser Periodic Background Sync (fires even when app tab is closed on supported browsers)
+self.addEventListener('periodicsync', (event) => {
+  if (event.tag === 'jarvis-hourly-alerts') {
+    event.waitUntil(Promise.resolve(checkAndShowScheduledNotification(true)));
+  }
+});
+
+// Server Web Push listener (fires reliably even when phone app is completely closed)
+self.addEventListener('push', (event) => {
+  let payload = {
+    title: 'Radha Study Hall Update',
+    body: 'Scheduled study hall reminder ready.'
+  };
+  if (event.data) {
+    try {
+      payload = { ...payload, ...event.data.json() };
+    } catch {
+      payload.body = event.data.text();
+    }
+  }
+  event.waitUntil(
+    self.registration.showNotification(payload.title, {
+      body: payload.body,
+      tag: 'radha-push-alert',
+      icon: '/icon-192.png',
+      badge: '/icon-192.png',
+      vibrate: [180, 90, 180]
+    })
+  );
+});
+
 self.addEventListener('message', (event) => {
-  if (event.data && event.data.type === 'SHOW_NOTIFICATION') {
+  if (!event.data) return;
+
+  if (event.data.type === 'SHOW_NOTIFICATION') {
     const { title, options } = event.data;
     self.registration.showNotification(title, {
       icon: '/icon-192.png',
       badge: '/icon-192.png',
-      vibrate: [200, 100, 200],
+      vibrate: [180, 90, 180],
       ...options
     });
+  }
+
+  if (event.data.type === 'SYNC_SCHEDULE') {
+    autoAlertsEnabled = Boolean(event.data.enabled);
+    scheduledMessages = event.data.schedule || {};
+    if (autoAlertsEnabled) {
+      startSwBackgroundCheck();
+    } else if (swTimer) {
+      clearInterval(swTimer);
+      swTimer = null;
+    }
   }
 });

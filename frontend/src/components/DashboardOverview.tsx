@@ -1,31 +1,37 @@
 import React, { useState } from 'react';
-import { 
-  Users, 
-  IndianRupee, 
-  Clock, 
-  Wrench, 
+import {
+  Users,
+  IndianRupee,
+  Clock,
+  Wrench,
   Send,
   MessageCircle,
   Copy,
   Check,
   FileSpreadsheet,
   AlertTriangle,
-  ArrowRight
+  ArrowRight,
+  Armchair,
+  Wind,
+  Fan
 } from 'lucide-react';
 import { DashboardStats, api } from '../services/api.ts';
+import { SeatSummary } from '../services/seatService.ts';
 import { GoogleSheetSyncModal } from './GoogleSheetSyncModal.tsx';
 
 interface DashboardOverviewProps {
   stats: DashboardStats | null;
+  seatSummary: SeatSummary;
   openReviewModal: () => void;
   switchToChat: () => void;
   onRefresh: () => void;
   onNavigateTab?: (tab: string) => void;
 }
 
-export const DashboardOverview: React.FC<DashboardOverviewProps> = ({ 
-  stats, 
-  openReviewModal, 
+export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
+  stats,
+  seatSummary,
+  openReviewModal,
   switchToChat,
   onRefresh,
   onNavigateTab
@@ -34,10 +40,13 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [copied, setCopied] = useState(false);
   const [isSheetModalOpen, setIsSheetModalOpen] = useState(false);
 
-  const isOverdue = stats?.todayReport?.status === 'OVERDUE_PENDING_DISPATCH' || 
-    (new Date().getHours() > 20 || (new Date().getHours() === 20 && new Date().getMinutes() >= 15));
+  const isOverdue =
+    stats?.todayReport?.status === 'OVERDUE_PENDING_DISPATCH' ||
+    new Date().getHours() > 20 ||
+    (new Date().getHours() === 20 && new Date().getMinutes() >= 15);
 
-  const isReportUnsent = stats?.todayReport?.status !== 'SENT' && stats?.todayReport?.status !== 'AUTO_SENT';
+  const isReportUnsent =
+    stats?.todayReport?.status !== 'SENT' && stats?.todayReport?.status !== 'AUTO_SENT';
 
   const handleSendNow = async () => {
     if (!stats?.today) return;
@@ -47,8 +56,8 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       const textToShare = updated.formattedMarkdown || stats.todayReport?.formattedMarkdown || '';
       api.openInWhatsApp(textToShare);
       onRefresh();
-    } catch (e) {
-      alert("Failed to send report now");
+    } catch {
+      alert('Failed to send report now');
     } finally {
       setSendingNow(false);
     }
@@ -69,10 +78,16 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
     year: 'numeric'
   });
 
-  const totalSeats = 220;
-  const activeStudents = stats?.totalActiveStudents || 185;
-  const feeCollected = stats?.todayFeeCollected || 12500;
-  const feePaidCount = stats?.todayFeePaidCount || 12;
+  const totalSeats = seatSummary.total || 100;
+  const activeStudents = seatSummary.occupied;
+  const feeCollected = stats?.todayFeeCollected ?? 12500;
+  const feePaidCount = stats?.todayFeePaidCount ?? 8;
+
+  const acZone = seatSummary.halls.find((h) => h.zone === 'AC');
+  const nonAcZone = seatSummary.halls.find((h) => h.zone === 'NON_AC');
+
+  const maleBarPct = totalSeats > 0 ? (seatSummary.maleCount / totalSeats) * 100 : 0;
+  const femaleBarPct = totalSeats > 0 ? (seatSummary.femaleCount / totalSeats) * 100 : 0;
 
   return (
     <div className="space-y-6 max-w-7xl mx-auto animate-fade-in">
@@ -106,7 +121,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               className="flex-1 sm:flex-none px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
             >
               <MessageCircle className="w-3.5 h-3.5 fill-current" />
-              {sendingNow ? "Opening..." : "Send via WhatsApp"}
+              {sendingNow ? 'Opening...' : 'Send via WhatsApp'}
             </button>
           </div>
         </div>
@@ -137,7 +152,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               className="px-4 py-2 bg-emerald-500 hover:bg-emerald-400 text-slate-950 text-xs font-bold rounded-xl shadow-md flex items-center justify-center gap-2 transition-all cursor-pointer"
             >
               <MessageCircle className="w-4 h-4 fill-current" />
-              <span>{sendingNow ? "Opening WhatsApp..." : "Send to WhatsApp Now"}</span>
+              <span>{sendingNow ? 'Opening WhatsApp...' : 'Send to WhatsApp Now'}</span>
+            </button>
+
+            <button
+              onClick={() => onNavigateTab && onNavigateTab('seats')}
+              className="px-4 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-xl border border-white/20 flex items-center gap-1.5 transition-colors cursor-pointer"
+            >
+              <Armchair className="w-4 h-4 text-emerald-300" />
+              <span>Seating Map ({seatSummary.occupied}/100)</span>
             </button>
 
             <button
@@ -161,9 +184,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
       {/* 4 Clean Metric Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {/* Card 1: Active Students */}
-        <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
+        <div
+          onClick={() => onNavigateTab && onNavigateTab('seats')}
+          className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-emerald-300 transition-colors"
+        >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Active Students</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              Active Students
+            </span>
             <div className="w-8 h-8 rounded-xl bg-emerald-50 text-emerald-600 flex items-center justify-center">
               <Users className="w-4 h-4" />
             </div>
@@ -174,18 +202,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </span>
             <span className="text-xs text-slate-400 ml-1">/ {totalSeats} capacity</span>
             <p className="text-[11px] text-emerald-600 font-semibold mt-1">
-              +{stats?.todayNewAdmissions || 5} enrolled today
+              +{stats?.todayNewAdmissions ?? 3} enrolled today &bull; {seatSummary.empty} empty
             </p>
           </div>
-          <div className="text-[10px] text-slate-400 border-t border-slate-100 pt-2">
-            Auto-synced with Excel
+          <div className="text-[10px] text-emerald-700 font-bold border-t border-slate-100 pt-2 flex items-center justify-between">
+            <span>55 AC &bull; 45 Non-AC</span>
+            <ArrowRight className="w-3 h-3" />
           </div>
         </div>
 
         {/* Card 2: Fee Collection */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Fee Collection</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              Fee Collection
+            </span>
             <div className="w-8 h-8 rounded-xl bg-teal-50 text-teal-600 flex items-center justify-center">
               <IndianRupee className="w-4 h-4" />
             </div>
@@ -206,18 +237,21 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         {/* Card 3: Shift Attendance */}
         <div className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between">
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Evening Shift</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              Evening Shift
+            </span>
             <div className="w-8 h-8 rounded-xl bg-sky-50 text-sky-600 flex items-center justify-center">
               <Clock className="w-4 h-4" />
             </div>
           </div>
           <div className="my-3">
             <span className="text-2xl sm:text-3xl font-black text-slate-900 tracking-tight">
-              {stats?.eveningAttendance || 85}
+              {stats?.eveningAttendance ?? 64}
             </span>
             <span className="text-xs text-slate-400 ml-1">students</span>
             <p className="text-[11px] text-sky-700 font-semibold mt-1">
-              Morning: {stats?.morningAttendance || 72} &bull; Afternoon: {stats?.afternoonAttendance || 68}
+              Morning: {stats?.morningAttendance ?? 42} &bull; Afternoon:{' '}
+              {stats?.afternoonAttendance ?? 38}
             </p>
           </div>
           <div className="text-[10px] text-slate-400 border-t border-slate-100 pt-2">
@@ -226,12 +260,14 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
         </div>
 
         {/* Card 4: Facility Status */}
-        <div 
+        <div
           onClick={() => onNavigateTab && onNavigateTab('maintenance')}
           className="bg-white p-5 rounded-2xl border border-slate-200/80 shadow-xs flex flex-col justify-between cursor-pointer hover:border-amber-300 transition-colors"
         >
           <div className="flex items-center justify-between">
-            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">Facility Status</span>
+            <span className="text-[11px] font-bold text-slate-400 uppercase tracking-wider">
+              Facility Status
+            </span>
             <div className="w-8 h-8 rounded-xl bg-amber-50 text-amber-600 flex items-center justify-center">
               <Wrench className="w-4 h-4" />
             </div>
@@ -239,19 +275,145 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
           <div className="my-3">
             <div className="flex items-center gap-2">
               <span className="text-2xl sm:text-3xl font-black text-slate-900">
-                {stats?.openMaintenanceTickets || 1}
+                {stats?.openMaintenanceTickets ?? 1}
               </span>
               <span className="text-[10px] font-bold text-amber-700 bg-amber-100 px-2 py-0.5 rounded-full">
                 Active Ticket
               </span>
             </div>
             <p className="text-xs text-slate-600 font-medium mt-1 truncate">
-              {stats?.recentMaintenance?.[0]?.issue || 'AC in Room 2 is not working'}
+              {stats?.recentMaintenance?.[0]?.issue || 'AC in AC Zone is not working'}
             </p>
           </div>
           <div className="text-[10px] text-amber-700 font-bold border-t border-slate-100 pt-2 flex items-center justify-between">
             <span>View Repair Desk</span>
             <ArrowRight className="w-3 h-3" />
+          </div>
+        </div>
+      </div>
+
+      {/* Seating Arrangement Summary Card (Matching UI Colors) */}
+      <div className="bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs">
+        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 mb-5">
+          <div className="flex items-center gap-3">
+            <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center">
+              <Armchair className="w-5 h-5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                Seating Arrangement Snapshot (100 Chairs)
+              </h3>
+              <p className="text-xs text-slate-500">
+                {seatSummary.occupied} taken &bull; {seatSummary.empty} empty across 55 AC and 45 Non-AC seats
+              </p>
+            </div>
+          </div>
+
+          <button
+            onClick={() => onNavigateTab && onNavigateTab('seats')}
+            className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+          >
+            <span>Open Seating Arrangement</span>
+            <ArrowRight className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-center">
+          {/* Left: Counts, Color Legend & Occupancy Bar */}
+          <div className="lg:col-span-7 space-y-4">
+            <div className="grid grid-cols-3 gap-3">
+              <div className="p-3.5 rounded-2xl bg-sky-50/80 border border-sky-200/80">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-sky-800">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-sky-200 border border-sky-400" />
+                  <span>Male Chairs</span>
+                </div>
+                <div className="text-xl font-black text-sky-950 mt-1">
+                  {seatSummary.maleCount}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-purple-50/80 border border-purple-200/80">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-purple-800">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-purple-200 border border-purple-400" />
+                  <span>Female Chairs</span>
+                </div>
+                <div className="text-xl font-black text-purple-950 mt-1">
+                  {seatSummary.femaleCount}
+                </div>
+              </div>
+
+              <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200">
+                <div className="flex items-center gap-1.5 text-[11px] font-bold text-slate-600">
+                  <span className="w-2.5 h-2.5 rounded-sm bg-white border border-dashed border-slate-300" />
+                  <span>Empty Chairs</span>
+                </div>
+                <div className="text-xl font-black text-slate-900 mt-1">
+                  {seatSummary.empty}
+                </div>
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <div className="flex items-center justify-between text-xs font-semibold text-slate-600">
+                <span>Overall Floor Fill ({seatSummary.occupancyRate}%)</span>
+                <span>{seatSummary.feePendingCount} Fee Pending</span>
+              </div>
+              <div className="w-full h-2.5 bg-slate-100 rounded-full overflow-hidden flex">
+                <div
+                  style={{ width: `${maleBarPct}%` }}
+                  className="h-full bg-sky-300 transition-all duration-300"
+                />
+                <div
+                  style={{ width: `${femaleBarPct}%` }}
+                  className="h-full bg-purple-300 transition-all duration-300"
+                />
+              </div>
+            </div>
+          </div>
+
+          {/* Right: 55 AC vs 45 Non-AC Zone Summary Boxes */}
+          <div className="lg:col-span-5 grid grid-cols-2 gap-3">
+            <div
+              onClick={() => onNavigateTab && onNavigateTab('seats')}
+              className="p-4 rounded-2xl bg-teal-50/60 border border-teal-200/70 hover:border-teal-300 cursor-pointer transition-colors space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-teal-900 flex items-center gap-1.5">
+                  <Wind className="w-4 h-4 text-teal-600" /> AC Zone
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-teal-700 border border-teal-200">
+                  55 Seats
+                </span>
+              </div>
+              <div className="text-lg font-black text-slate-900">
+                {acZone?.occupied ?? 44} / 55
+              </div>
+              <div className="text-[11px] font-semibold text-teal-700">
+                {acZone?.empty ?? 11} empty &bull; {acZone?.maleCount ?? 27}M /{' '}
+                {acZone?.femaleCount ?? 17}F
+              </div>
+            </div>
+
+            <div
+              onClick={() => onNavigateTab && onNavigateTab('seats')}
+              className="p-4 rounded-2xl bg-slate-50 border border-slate-200/90 hover:border-emerald-300 cursor-pointer transition-colors space-y-2"
+            >
+              <div className="flex items-center justify-between">
+                <span className="text-xs font-bold text-slate-800 flex items-center gap-1.5">
+                  <Fan className="w-4 h-4 text-slate-600" /> Non-AC
+                </span>
+                <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200">
+                  45 Seats
+                </span>
+              </div>
+              <div className="text-lg font-black text-slate-900">
+                {nonAcZone?.occupied ?? 33} / 45
+              </div>
+              <div className="text-[11px] font-semibold text-slate-600">
+                {nonAcZone?.empty ?? 12} empty &bull; {nonAcZone?.maleCount ?? 20}M /{' '}
+                {nonAcZone?.femaleCount ?? 13}F
+              </div>
+            </div>
           </div>
         </div>
       </div>
@@ -278,8 +440,12 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               onClick={handleCopyReport}
               className="px-3.5 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 text-xs font-bold rounded-xl flex items-center gap-1.5 transition-colors cursor-pointer"
             >
-              {copied ? <Check className="w-3.5 h-3.5 text-emerald-600" /> : <Copy className="w-3.5 h-3.5" />}
-              <span>{copied ? "Copied!" : "Copy Report"}</span>
+              {copied ? (
+                <Check className="w-3.5 h-3.5 text-emerald-600" />
+              ) : (
+                <Copy className="w-3.5 h-3.5" />
+              )}
+              <span>{copied ? 'Copied!' : 'Copy Report'}</span>
             </button>
 
             <button
@@ -288,14 +454,15 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               className="px-4 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl shadow-xs flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Send className="w-3.5 h-3.5" />
-              <span>{sendingNow ? "Dispatching..." : "Send to WhatsApp Now"}</span>
+              <span>{sendingNow ? 'Dispatching...' : 'Send to WhatsApp Now'}</span>
             </button>
           </div>
         </div>
 
         {/* WhatsApp Chat Balloon */}
         <div className="p-4 bg-emerald-50/60 rounded-2xl border border-emerald-100/80 font-mono text-xs text-emerald-950 whitespace-pre-wrap leading-relaxed">
-          {stats?.todayReport?.formattedMarkdown || `*RADHA STUDY HALL – DAILY REPORT*\n\n22 November 2026 | Sunday\n\n*1. Student Updates*\n• New admissions: 5\n• Total active students: 185\n\n*2. Fee Collection*\n• Total collected: ₹12,500\n• Paid students: 12\n\n*3. Attendance*\n• Morning shift: 72\n• Afternoon shift: 68\n• Evening shift: 85\n\n*4. Maintenance*\n• ROOM 2 AC — Not working\n• Maintenance pending: 1\n\nGenerated automatically\n8:00 PM`}
+          {stats?.todayReport?.formattedMarkdown ||
+            `*RADHA STUDY HALL – DAILY REPORT*\n\n*1. Student Updates (100 Capacity)*\n• New admissions: 3\n• Total active students: ${activeStudents}/100 (${seatSummary.empty} empty)\n\n*2. Fee Collection*\n• Total collected: ₹${feeCollected.toLocaleString()}\n• Paid students: ${feePaidCount}\n\n*3. Attendance*\n• Morning shift: ${stats?.morningAttendance ?? 42}\n• Afternoon shift: ${stats?.afternoonAttendance ?? 38}\n• Evening shift: ${stats?.eveningAttendance ?? 64}\n\nGenerated automatically\n8:00 PM`}
         </div>
       </div>
 

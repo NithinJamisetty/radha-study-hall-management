@@ -1,26 +1,72 @@
-import { useState, useEffect } from 'react';
+import { useState, useEffect, useCallback } from 'react';
 import { Sidebar, TabType } from './components/Sidebar.tsx';
 import { MobileBottomNav } from './components/MobileBottomNav.tsx';
 import { NotificationBanner } from './components/NotificationBanner.tsx';
 import { DashboardOverview } from './components/DashboardOverview.tsx';
+import { SeatingArrangement } from './components/SeatingArrangement.tsx';
 import { ChatWidget } from './components/ChatWidget.tsx';
 import { ReportReviewModal } from './components/ReportReviewModal.tsx';
 import { MaintenanceList } from './components/MaintenanceList.tsx';
 import { ReportHistory } from './components/ReportHistory.tsx';
 import { BotTrainingStudio } from './components/BotTrainingStudio.tsx';
 import { InstallAppModal } from './components/InstallAppModal.tsx';
-import { api, DashboardStats } from './services/api.ts';
+import { SecurityAuthScreen } from './components/SecurityAuthScreen.tsx';
+import { api, AuthStatus, DashboardStats } from './services/api.ts';
 import { notificationService } from './services/notificationService.ts';
+import {
+  SeatRecord,
+  SeatSummary,
+  fetchSeats,
+  getSeatSummary,
+  purgeLegacyLocalSeatData
+} from './services/seatService.ts';
+import { getLocalDashboardStats } from './services/localAiEngine.ts';
 import { JarvisAlertToast } from './components/JarvisAlertToast.tsx';
-import { RefreshCw, Smartphone, FileText } from 'lucide-react';
+import { RefreshCw, Smartphone, FileText, Bell, BellOff, Clock, LogOut, ShieldCheck } from 'lucide-react';
 
 export default function App() {
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
+  const [authChecking, setAuthChecking] = useState(true);
   const [activeTab, setActiveTab] = useState<TabType>('dashboard');
   const [isModalOpen, setIsModalOpen] = useState(false);
   const [isInstallModalOpen, setIsInstallModalOpen] = useState(false);
+  const [isNotifMenuOpen, setIsNotifMenuOpen] = useState(false);
+  const [autoNotifEnabled, setAutoNotifEnabled] = useState(() =>
+    notificationService.isHourlyEnabled()
+  );
   const [deferredPrompt, setDeferredPrompt] = useState<any>(null);
   const [stats, setStats] = useState<DashboardStats | null>(null);
+  const [seats, setSeats] = useState<SeatRecord[]>([]);
+  const [seatSummary, setSeatSummary] = useState<SeatSummary>(() => getSeatSummary([]));
   const [refreshing, setRefreshing] = useState(false);
+
+  const checkAuth = useCallback(async () => {
+    purgeLegacyLocalSeatData();
+    try {
+      const status = await api.authGetStatus();
+      setAuthStatus(status);
+    } catch {
+      setAuthStatus({
+        authenticated: false,
+        setupRequired: false,
+        username: 'admin',
+        totpEnabled: true
+      });
+    } finally {
+      setAuthChecking(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    api.onUnauthorized(() => {
+      setSeats([]);
+      setStats(null);
+      setSeatSummary(getSeatSummary([]));
+      checkAuth();
+    });
+    checkAuth();
+    return () => api.onUnauthorized(null);
+  }, [checkAuth]);
 
   // Catch PWA beforeinstallprompt event
   useEffect(() => {
@@ -32,59 +78,98 @@ export default function App() {
     return () => window.removeEventListener('beforeinstallprompt', handleBeforeInstall);
   }, []);
 
-  // Initialize Autonomous Radha Jarvis Hourly Mobile Watcher
+  // Initialize Autonomous Scheduled Watcher once authenticated
   useEffect(() => {
+    if (!authStatus?.authenticated) return;
     notificationService.startHourlyWatcher();
     return () => notificationService.stopHourlyWatcher();
-  }, []);
+  }, [authStatus?.authenticated]);
 
-  const loadStats = async () => {
+  const loadStats = useCallback(async (overrideSeats?: SeatRecord[]) => {
+    if (!authStatus?.authenticated) return;
     setRefreshing(true);
     try {
-      const data = await api.getDashboardStats();
-      setStats(data);
-    } catch (err) {
-      console.warn("Backend not yet active or unreachable. Showing live local state.");
-      setStats({
-        today: new Date().toISOString().split('T')[0],
-        totalActiveStudents: 185,
-        todayNewAdmissions: 5,
-        todayStudentsLeft: 0,
-        todayFeeCollected: 12500,
-        todayFeePaidCount: 12,
-        morningAttendance: 72,
-        afternoonAttendance: 68,
-        eveningAttendance: 85,
-        openMaintenanceTickets: 1,
-        recentMaintenance: [
-          {
-            id: 'm1',
-            item: 'AC',
-            location: 'ROOM 2',
-            issue: 'AC in Room 2 is not working',
-            priority: 'HIGH',
-            status: 'OPEN'
-          }
-        ],
-        todayReport: {
-          id: 'rep-today',
-          reportDate: new Date().toISOString().split('T')[0],
-          formattedMarkdown: `*RADHA STUDY HALL – DAILY REPORT*\n\n22 November 2026 | Sunday\n\n*1. Student Updates*\n• New admissions: 5\n• Total active students: 185\n\n*2. Fee Collection*\n• Total collected: ₹12,500\n• Paid students: 12\n\n*3. Attendance*\n• Morning shift: 72\n• Afternoon shift: 68\n• Evening shift: 85\n\n*4. Maintenance*\n• ROOM 2 AC — Not working\n• Maintenance pending: 1\n\nGenerated automatically\n8:00 PM`,
-          status: 'PENDING_APPROVAL',
-          draftCreatedAt: new Date().toISOString(),
-          dispatchChannel: 'WHATSAPP'
-        }
-      });
+      const liveSeats = overrideSeats || (await fetchSeats());
+      setSeats(liveSeats);
+      const liveSummary = getSeatSummary(liveSeats);
+      setSeatSummary(liveSummary);
+
+      const localFallback = getLocalDashboardStats();
+      try {
+        const data = await api.getDashboardStats();
+        setStats({
+          ...localFallback,
+          ...data,
+          totalActiveStudents: liveSummary.occupied,
+          todayFeeCollected:
+            data.todayFeeCollected && data.todayFeeCollected > 0
+              ? data.todayFeeCollected
+              : localFallback.todayFeeCollected,
+          todayFeePaidCount:
+            data.todayFeePaidCount && data.todayFeePaidCount > 0
+              ? data.todayFeePaidCount
+              : localFallback.todayFeePaidCount,
+          morningAttendance: data.morningAttendance ?? localFallback.morningAttendance,
+          afternoonAttendance: data.afternoonAttendance ?? localFallback.afternoonAttendance,
+          eveningAttendance: data.eveningAttendance ?? localFallback.eveningAttendance,
+          todayReport: data.todayReport ?? localFallback.todayReport
+        });
+      } catch {
+        setStats({
+          ...localFallback,
+          totalActiveStudents: liveSummary.occupied
+        });
+      }
     } finally {
       setRefreshing(false);
     }
-  };
+  }, [authStatus?.authenticated]);
 
   useEffect(() => {
+    if (!authStatus?.authenticated) return;
     loadStats();
-    const interval = setInterval(loadStats, 15000); // 15s polling
+    const interval = setInterval(() => loadStats(), 15000);
     return () => clearInterval(interval);
-  }, []);
+  }, [authStatus?.authenticated, loadStats]);
+
+  const handleLogout = async () => {
+    await api.authLogout();
+    setSeats([]);
+    setStats(null);
+    setSeatSummary(getSeatSummary([]));
+    await checkAuth();
+  };
+
+  const handleToggleAutoNotif = () => {
+    const next = !autoNotifEnabled;
+    setAutoNotifEnabled(next);
+    notificationService.setHourlyEnabled(next);
+  };
+
+  if (authChecking || !authStatus) {
+    return (
+      <div className="min-h-screen bg-[#f8fafc] flex flex-col items-center justify-center p-6 text-center">
+        <div className="w-12 h-12 rounded-2xl bg-emerald-50 border border-emerald-200 flex items-center justify-center mb-3 animate-pulse">
+          <ShieldCheck className="w-6 h-6 text-emerald-600" />
+        </div>
+        <p className="text-xs font-bold text-slate-700">Verifying Radha Study Hall Session...</p>
+      </div>
+    );
+  }
+
+  if (!authStatus.authenticated) {
+    return (
+      <SecurityAuthScreen
+        authStatus={authStatus}
+        onAuthenticated={() => {
+          setAuthChecking(true);
+          checkAuth();
+        }}
+      />
+    );
+  }
+
+  const nextAlert = notificationService.getNextScheduledAlert();
 
   return (
     <div className="flex h-screen bg-[#f8fafc] font-sans text-slate-900 overflow-hidden">
@@ -94,7 +179,9 @@ export default function App() {
         setActiveTab={setActiveTab}
         openReportsModal={() => setIsModalOpen(true)}
         pendingReportCount={stats?.todayReport?.status === 'PENDING_APPROVAL' ? 1 : 0}
+        occupiedSeats={seatSummary.occupied}
         onInstallApp={() => setIsInstallModalOpen(true)}
+        onLogout={handleLogout}
         canInstall={true}
       />
 
@@ -106,8 +193,8 @@ export default function App() {
             {/* Mobile & Tablet Brand Mascot */}
             <div className="lg:hidden relative">
               <div className="w-9 h-9 rounded-2xl bg-emerald-100 border border-emerald-300 p-0.5 overflow-hidden shadow-xs flex items-center justify-center">
-                <img 
-                  src="/images/avatar_girl_3d.png" 
+                <img
+                  src="/images/avatar_girl_3d.png"
                   alt="Radha Study Hall"
                   className="w-full h-full object-cover"
                 />
@@ -115,11 +202,15 @@ export default function App() {
               <span className="absolute -bottom-0.5 -right-0.5 w-2.5 h-2.5 rounded-full bg-emerald-500 border-2 border-white" />
             </div>
             <div>
-              <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-tight">
-                Radha Study Hall
+              <h1 className="text-sm sm:text-base font-bold text-slate-900 tracking-tight leading-tight flex items-center gap-1.5">
+                <span>Radha Study Hall</span>
+                <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200/70">
+                  <ShieldCheck className="w-3 h-3" /> 2FA Protected
+                </span>
               </h1>
               <p className="text-[11px] text-emerald-600 font-semibold capitalize">
                 {activeTab === 'dashboard' && 'Dashboard Overview'}
+                {activeTab === 'seats' && 'Seating Arrangement • 55 AC + 45 Non-AC'}
                 {activeTab === 'chat' && 'AI Chat Assistant'}
                 {activeTab === 'training' && 'Bot Report Studio'}
                 {activeTab === 'reports' && 'WhatsApp Daily Reports'}
@@ -129,6 +220,70 @@ export default function App() {
           </div>
 
           <div className="flex items-center gap-2">
+            {/* Scheduled Notifications Popover */}
+            <div className="relative">
+              <button
+                type="button"
+                onClick={() => setIsNotifMenuOpen((v) => !v)}
+                title="Scheduled Auto Alerts"
+                className="p-2 text-slate-500 hover:text-slate-700 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer relative"
+              >
+                {autoNotifEnabled ? (
+                  <Bell className="w-4 h-4 text-emerald-600" />
+                ) : (
+                  <BellOff className="w-4 h-4 text-slate-400" />
+                )}
+                {autoNotifEnabled && (
+                  <span className="absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full bg-emerald-500" />
+                )}
+              </button>
+
+              {isNotifMenuOpen && (
+                <div className="fixed sm:absolute right-3 sm:right-0 left-3 sm:left-auto top-16 sm:top-full sm:mt-2 w-auto sm:w-80 bg-white rounded-2xl shadow-xl border border-slate-200 p-4 z-50 space-y-3 animate-fade-in">
+                  <div className="flex items-center justify-between gap-2">
+                    <div>
+                      <h4 className="text-xs font-bold text-slate-900">Auto Hourly Alerts</h4>
+                      <p className="text-[11px] text-slate-500">
+                        Triggers automatically on the hour
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleToggleAutoNotif}
+                      className={`px-2.5 py-1 rounded-lg text-[10px] font-bold cursor-pointer flex-shrink-0 ${
+                        autoNotifEnabled
+                          ? 'bg-emerald-100 text-emerald-800'
+                          : 'bg-slate-100 text-slate-500'
+                      }`}
+                    >
+                      {autoNotifEnabled ? 'ON' : 'OFF'}
+                    </button>
+                  </div>
+
+                  <div className="p-3 rounded-xl bg-slate-50 border border-slate-200/70 text-[11px] space-y-1">
+                    <div className="flex items-center gap-1.5 font-semibold text-slate-800">
+                      <Clock className="w-3.5 h-3.5 text-emerald-600 flex-shrink-0" />
+                      <span>Next Scheduled: {nextAlert.hourLabel}</span>
+                    </div>
+                    <p className="text-[11px] text-slate-600 break-words">{nextAlert.title}</p>
+                  </div>
+
+                  {notificationService.getPermission() !== 'granted' && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        notificationService.requestPermission();
+                        setIsNotifMenuOpen(false);
+                      }}
+                      className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                    >
+                      Enable Background Browser Notifications
+                    </button>
+                  )}
+                </div>
+              )}
+            </div>
+
             {/* Quick Report Review Button */}
             <button
               onClick={() => setIsModalOpen(true)}
@@ -148,19 +303,28 @@ export default function App() {
             </button>
 
             <button
-              onClick={loadStats}
+              onClick={() => loadStats()}
               disabled={refreshing}
               title="Refresh Live Data"
               className="p-2 text-slate-400 hover:text-slate-700 rounded-xl hover:bg-slate-100 transition-colors cursor-pointer"
             >
-              <RefreshCw className={`w-4 h-4 ${refreshing ? 'animate-spin text-emerald-600' : ''}`} />
+              <RefreshCw
+                className={`w-4 h-4 ${refreshing ? 'animate-spin text-emerald-600' : ''}`}
+              />
+            </button>
+
+            <button
+              onClick={handleLogout}
+              title="Lock & Sign Out"
+              className="p-2 text-rose-500 hover:text-rose-700 rounded-xl hover:bg-rose-50 transition-colors cursor-pointer"
+            >
+              <LogOut className="w-4 h-4" />
             </button>
           </div>
         </header>
 
         {/* View Router */}
         <main className="flex-1 p-3.5 sm:p-6 overflow-y-auto pb-20 lg:pb-8">
-          {/* 8:00 PM Notification & Status Banner */}
           <NotificationBanner
             onOpenReport={() => setIsModalOpen(true)}
             reportStatus={stats?.todayReport?.status}
@@ -170,16 +334,22 @@ export default function App() {
           {activeTab === 'dashboard' && (
             <DashboardOverview
               stats={stats}
+              seatSummary={seatSummary}
               openReviewModal={() => setIsModalOpen(true)}
               switchToChat={() => setActiveTab('chat')}
-              onRefresh={loadStats}
+              onRefresh={() => loadStats()}
               onNavigateTab={(tab: string) => setActiveTab(tab as TabType)}
             />
           )}
 
-          {activeTab === 'chat' && (
-            <ChatWidget onUpdateEvent={loadStats} />
+          {activeTab === 'seats' && (
+            <SeatingArrangement
+              seats={seats}
+              onSeatsChanged={(updated) => loadStats(updated)}
+            />
           )}
+
+          {activeTab === 'chat' && <ChatWidget onUpdateEvent={() => loadStats()} />}
 
           {activeTab === 'training' && <BotTrainingStudio />}
 
@@ -188,7 +358,6 @@ export default function App() {
           {activeTab === 'maintenance' && <MaintenanceList />}
         </main>
 
-        {/* Mobile & Tablet Bottom Navigation Bar */}
         <MobileBottomNav
           activeTab={activeTab}
           setActiveTab={setActiveTab}
@@ -196,21 +365,18 @@ export default function App() {
         />
       </div>
 
-      {/* 8:00 PM Review & Approval Modal */}
       <ReportReviewModal
         isOpen={isModalOpen}
         onClose={() => setIsModalOpen(false)}
-        onReportDispatched={loadStats}
+        onReportDispatched={() => loadStats()}
       />
 
-      {/* Install App PWA Modal */}
       <InstallAppModal
         isOpen={isInstallModalOpen}
         onClose={() => setIsInstallModalOpen(false)}
         deferredPrompt={deferredPrompt}
       />
 
-      {/* Floating In-App Jarvis Alert Banner */}
       <JarvisAlertToast />
     </div>
   );

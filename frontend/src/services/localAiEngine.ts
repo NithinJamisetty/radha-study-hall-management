@@ -5,7 +5,7 @@
  */
 import type { ChatResponse, DashboardStats, DailyReportItem } from './api.ts';
 
-const STORAGE_KEY_STATS = 'radha_study_hall_stats_v1';
+const STORAGE_KEY_STATS = 'radha_study_hall_stats_v2';
 const STORAGE_KEY_REPORTS = 'radha_study_hall_reports_v1';
 
 export function getLocalDashboardStats(): DashboardStats {
@@ -21,14 +21,14 @@ export function getLocalDashboardStats(): DashboardStats {
   const today = new Date().toISOString().split('T')[0];
   const initial: DashboardStats = {
     today,
-    totalActiveStudents: 185,
-    todayNewAdmissions: 5,
+    totalActiveStudents: 78,
+    todayNewAdmissions: 3,
     todayStudentsLeft: 0,
     todayFeeCollected: 12500,
-    todayFeePaidCount: 12,
-    morningAttendance: 72,
-    afternoonAttendance: 68,
-    eveningAttendance: 85,
+    todayFeePaidCount: 8,
+    morningAttendance: 42,
+    afternoonAttendance: 38,
+    eveningAttendance: 64,
     openMaintenanceTickets: 1,
     recentMaintenance: [
       {
@@ -43,7 +43,7 @@ export function getLocalDashboardStats(): DashboardStats {
     todayReport: {
       id: 'rep-' + today,
       reportDate: today,
-      formattedMarkdown: compileReportMarkdown(today, 185, 5, 0, 12500, 12, 72, 68, 85, [
+      formattedMarkdown: compileReportMarkdown(today, 78, 3, 0, 12500, 8, 42, 38, 64, [
         '• ROOM 2 AC — AC in Room 2 is not working'
       ]),
       status: 'PENDING_APPROVAL',

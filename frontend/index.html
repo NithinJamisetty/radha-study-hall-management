@@ -4,7 +4,7 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0, maximum-scale=1.0, user-scalable=no" />
     <meta name="theme-color" content="#059669" />
-    
+
     <!-- Primary App Identity -->
     <title>Radha Study Hall – Operations &amp; Daily Reports</title>
     <link rel="manifest" href="/manifest.json" />
@@ -27,13 +27,94 @@
     <meta name="apple-mobile-web-app-title" content="Radha Study Hall" />
     <meta name="application-name" content="Radha Study Hall" />
 
-    <!-- Suppress Netlify Injected Floating Badge & Drawer on Mobile -->
+    <!-- Instant Pre-React Splash Loader + Suppress Netlify Drawer -->
     <style>
       netlify-drawer, [data-netlify-drawer], [data-nf-variant], #netlify-badge, .netlify-badge {
         display: none !important;
         opacity: 0 !important;
         pointer-events: none !important;
         visibility: hidden !important;
+      }
+      .app-boot-splash {
+        position: fixed;
+        inset: 0;
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        justify-content: center;
+        background: linear-gradient(160deg, #f8fafc 0%, #ecfdf5 55%, #f0f9ff 100%);
+        font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, sans-serif;
+        color: #0f172a;
+        padding: 24px;
+        text-align: center;
+      }
+      .boot-logo-wrap {
+        position: relative;
+        width: 76px;
+        height: 76px;
+        border-radius: 22px;
+        background: #ffffff;
+        padding: 6px;
+        box-shadow: 0 16px 34px -10px rgba(5, 150, 105, 0.28);
+        border: 2px solid #a7f3d0;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        animation: bootFloat 1.8s ease-in-out infinite;
+      }
+      .boot-logo-wrap img {
+        width: 100%;
+        height: 100%;
+        object-fit: cover;
+        border-radius: 16px;
+      }
+      .boot-spinner-ring {
+        position: absolute;
+        inset: -8px;
+        border-radius: 28px;
+        border: 2.5px solid transparent;
+        border-top-color: #059669;
+        border-right-color: #14b8a6;
+        animation: bootSpin 1.1s linear infinite;
+      }
+      .boot-title {
+        margin-top: 20px;
+        font-size: 18px;
+        font-weight: 800;
+        letter-spacing: -0.02em;
+        color: #0f172a;
+      }
+      .boot-sub {
+        margin-top: 4px;
+        font-size: 12px;
+        font-weight: 600;
+        color: #059669;
+      }
+      .boot-bar-track {
+        margin-top: 18px;
+        width: 180px;
+        height: 5px;
+        border-radius: 9999px;
+        background: #e2e8f0;
+        overflow: hidden;
+      }
+      .boot-bar-fill {
+        width: 45%;
+        height: 100%;
+        border-radius: 9999px;
+        background: linear-gradient(90deg, #059669, #14b8a6, #38bdf8);
+        animation: bootBar 1.2s ease-in-out infinite;
+      }
+      @keyframes bootSpin {
+        to { transform: rotate(360deg); }
+      }
+      @keyframes bootFloat {
+        0%, 100% { transform: translateY(0); }
+        50% { transform: translateY(-5px); }
+      }
+      @keyframes bootBar {
+        0% { transform: translateX(-110%); }
+        100% { transform: translateX(260%); }
       }
     </style>
     <script>
@@ -61,13 +142,29 @@
     <script>
       if ('serviceWorker' in navigator) {
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').catch(console.error);
+          navigator.serviceWorker.register('/sw.js').then((reg) => {
+            if ('periodicSync' in reg) {
+              reg.periodicSync.register('jarvis-hourly-alerts', { minInterval: 60 * 60 * 1000 }).catch(() => {});
+            }
+          }).catch(console.error);
         });
       }
     </script>
   </head>
   <body class="bg-slate-50 text-slate-900 antialiased font-sans">
-    <div id="root"></div>
+    <div id="root">
+      <div class="app-boot-splash" role="status" aria-label="Loading Radha Study Hall">
+        <div class="boot-logo-wrap">
+          <div class="boot-spinner-ring"></div>
+          <img src="/images/avatar_girl_3d.png" alt="Radha Study Hall" />
+        </div>
+        <div class="boot-title">Radha Study Hall</div>
+        <div class="boot-sub">Loading Desk, 100 Seats &amp; Reports...</div>
+        <div class="boot-bar-track">
+          <div class="boot-bar-fill"></div>
+        </div>
+      </div>
+    </div>
     <script type="module" src="/src/main.tsx"></script>
   </body>
 </html>

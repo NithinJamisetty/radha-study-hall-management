@@ -3,11 +3,17 @@ import {
   saveLocalDashboardStats,
   getLocalReports,
   saveLocalReports,
-  processMessageLocally,
   compileReportMarkdown
 } from './localAiEngine.ts';
-import { processJarvisMessage } from './jarvisEngine.ts';
 import { fetchOpenAiModelResponse } from './openModelService.ts';
+
+export interface AuthStatus {
+  authenticated: boolean;
+  setupRequired: boolean;
+  username: string;
+  totpEnabled: boolean;
+  lockedUntilEpochMs?: number;
+}
 
 export interface ChatResponse {
   messageId: string;
@@ -77,38 +83,131 @@ export interface DailyReportItem {
 
 const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/api';
 
+let unauthorizedHandler: (() => void) | null = null;
+
+async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
+  const res = await fetch(`${API_BASE}${path}`, {
+    ...init,
+    credentials: 'include'
+  });
+  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler) {
+    unauthorizedHandler();
+  }
+  return res;
+}
+
 export const api = {
   getApiBase() {
     return API_BASE;
   },
 
+  onUnauthorized(cb: (() => void) | null) {
+    unauthorizedHandler = cb;
+  },
+
+  async authGetStatus(): Promise<AuthStatus> {
+    const res = await apiFetch('/auth/status');
+    if (!res.ok) {
+      throw new Error('Unable to check authentication status');
+    }
+    return res.json();
+  },
+
+  async authGetSetupInfo(): Promise<{
+    username: string;
+    manualKey: string;
+    otpauthUri: string;
+  }> {
+    const res = await apiFetch('/auth/setup-info');
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Failed to load Authenticator setup');
+    return data;
+  },
+
+  async authCompleteSetup(password: string, totpCode: string) {
+    const res = await apiFetch('/auth/complete-setup', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, totpCode })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Setup failed');
+    return data;
+  },
+
+  async authLogin(password: string, totpCode: string, rememberMe: boolean) {
+    const res = await apiFetch('/auth/login', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ password, totpCode, rememberMe })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || 'Invalid credentials');
+    return data;
+  },
+
+  async authLogout() {
+    try {
+      await apiFetch('/auth/logout', { method: 'POST' });
+    } catch {
+      // ignore network error during logout
+    }
+  },
+
+  async getSeatsFromServer() {
+    const res = await apiFetch('/seats');
+    if (!res.ok) {
+      throw new Error('Unauthorized or failed to load seats');
+    }
+    return res.json();
+  },
+
+  async assignSeatOnServer(seatNumber: number, occupant: Record<string, unknown>) {
+    const res = await apiFetch(`/seats/${seatNumber}/assign`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify(occupant)
+    });
+    if (!res.ok) throw new Error('Failed to assign seat');
+    return res.json();
+  },
+
+  async vacateSeatOnServer(seatNumber: number) {
+    const res = await apiFetch(`/seats/${seatNumber}/vacate`, { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to vacate seat');
+    return res.json();
+  },
+
+  async resetSeatsOnServer() {
+    const res = await apiFetch('/seats/reset', { method: 'POST' });
+    if (!res.ok) throw new Error('Failed to reset seats');
+    return res.json();
+  },
+
   async sendMessage(
-    message: string, 
+    message: string,
     username = 'admin',
     history: Array<{ role: 'user' | 'assistant'; text: string }> = []
   ): Promise<ChatResponse> {
-    // 1. Query Open AI Models automatically (Zero configuration / Zero key required)
     const response = await fetchOpenAiModelResponse(message, history);
 
-    // 2. If it contains actual study hall operational data (admissions, fees, shift attendance, repairs),
-    // sync to backend & Excel database in background
-    const hasDataToSync = response.extracted && (
-      response.extracted.newAdmissions !== undefined ||
-      response.extracted.feeCollected !== undefined ||
-      response.extracted.eveningAttendance !== undefined ||
-      response.extracted.morningAttendance !== undefined ||
-      (response.extracted.maintenanceItems && response.extracted.maintenanceItems.length > 0)
-    );
+    const hasDataToSync =
+      response.extracted &&
+      (response.extracted.newAdmissions !== undefined ||
+        response.extracted.feeCollected !== undefined ||
+        response.extracted.eveningAttendance !== undefined ||
+        response.extracted.morningAttendance !== undefined ||
+        (response.extracted.maintenanceItems && response.extracted.maintenanceItems.length > 0));
 
     if (hasDataToSync) {
       try {
-        await fetch(`${API_BASE}/chat/message`, {
+        await apiFetch('/chat/message', {
           method: 'POST',
           headers: { 'Content-Type': 'application/json' },
-          body: JSON.stringify({ message, username }),
+          body: JSON.stringify({ message, username })
         });
-      } catch (e) {
-        // Backend not reached, local persistence already handled
+      } catch {
+        // local sync fallback handled if needed
       }
     }
 
@@ -116,25 +215,24 @@ export const api = {
   },
 
   async getDashboardStats(): Promise<DashboardStats> {
-    try {
-      const res = await fetch(`${API_BASE}/dashboard/stats`);
-      if (res.ok) {
-        return await res.json();
-      }
-    } catch (e) {
-      // Backend not reached
+    const res = await apiFetch('/dashboard/stats');
+    if (res.ok) {
+      return await res.json();
+    }
+    if (res.status === 401) {
+      throw new Error('Unauthorized');
     }
     return getLocalDashboardStats();
   },
 
   async getTodayReport(): Promise<DailyReportItem> {
     try {
-      const res = await fetch(`${API_BASE}/reports/today`);
+      const res = await apiFetch('/reports/today');
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {
-      // Backend not reached
+    } catch {
+      // fallback below
     }
     const stats = getLocalDashboardStats();
     if (stats.todayReport) return stats.todayReport;
@@ -162,31 +260,35 @@ export const api = {
 
   async generateDraftReport(date?: string): Promise<DailyReportItem> {
     try {
-      const url = date ? `${API_BASE}/reports/generate?date=${date}` : `${API_BASE}/reports/generate`;
-      const res = await fetch(url, { method: 'POST' });
+      const path = date ? `/reports/generate?date=${date}` : '/reports/generate';
+      const res = await apiFetch(path, { method: 'POST' });
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
     const stats = getLocalDashboardStats();
     return stats.todayReport!;
   },
 
-  async approveReport(date: string, updatedMarkdown: string, dispatchImmediately = true): Promise<DailyReportItem> {
+  async approveReport(
+    date: string,
+    updatedMarkdown: string,
+    dispatchImmediately = true
+  ): Promise<DailyReportItem> {
     try {
-      const res = await fetch(`${API_BASE}/reports/${date}/approve`, {
+      const res = await apiFetch(`/reports/${date}/approve`, {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({
           updatedMarkdown,
           approvedByUsername: 'admin',
           dispatchImmediately
-        }),
+        })
       });
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const stats = getLocalDashboardStats();
     if (stats.todayReport) {
@@ -199,7 +301,7 @@ export const api = {
       saveLocalDashboardStats(stats);
 
       const reports = getLocalReports();
-      const existingIdx = reports.findIndex(r => r.reportDate === date);
+      const existingIdx = reports.findIndex((r) => r.reportDate === date);
       if (existingIdx >= 0) {
         reports[existingIdx] = stats.todayReport;
       } else {
@@ -224,13 +326,13 @@ export const api = {
 
   async sendReportNow(date: string): Promise<DailyReportItem> {
     try {
-      const res = await fetch(`${API_BASE}/reports/${date}/send-now`, {
+      const res = await apiFetch(`/reports/${date}/send-now`, {
         method: 'POST'
       });
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const stats = getLocalDashboardStats();
     if (stats.todayReport) {
@@ -256,11 +358,11 @@ export const api = {
 
   async getAllReports(): Promise<DailyReportItem[]> {
     try {
-      const res = await fetch(`${API_BASE}/reports`);
+      const res = await apiFetch('/reports');
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const localList = getLocalReports();
     if (localList.length > 0) return localList;
@@ -271,16 +373,16 @@ export const api = {
 
   async resolveMaintenance(ticketId: string) {
     try {
-      const res = await fetch(`${API_BASE}/dashboard/maintenance/${ticketId}/resolve`, {
+      const res = await apiFetch(`/dashboard/maintenance/${ticketId}/resolve`, {
         method: 'PATCH'
       });
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const stats = getLocalDashboardStats();
-    const ticket = stats.recentMaintenance.find(t => t.id === ticketId);
+    const ticket = stats.recentMaintenance.find((t) => t.id === ticketId);
     if (ticket) {
       ticket.status = 'RESOLVED';
       stats.openMaintenanceTickets = Math.max(0, stats.openMaintenanceTickets - 1);
@@ -291,11 +393,11 @@ export const api = {
 
   async getMaintenanceTickets() {
     try {
-      const res = await fetch(`${API_BASE}/dashboard/maintenance`);
+      const res = await apiFetch('/dashboard/maintenance');
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const stats = getLocalDashboardStats();
     return stats.recentMaintenance;
@@ -303,11 +405,11 @@ export const api = {
 
   async getTrainingTemplate() {
     try {
-      const res = await fetch(`${API_BASE}/training/template`);
+      const res = await apiFetch('/training/template');
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
     const cached = localStorage.getItem('radha_study_hall_training_tpl');
     if (cached) {
@@ -321,7 +423,7 @@ export const api = {
 
   async saveTrainingTemplate(template: string, trainingPrompt: string) {
     try {
-      const res = await fetch(`${API_BASE}/training/template`, {
+      const res = await apiFetch('/training/template', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
         body: JSON.stringify({ template, trainingPrompt })
@@ -329,9 +431,12 @@ export const api = {
       if (res.ok) {
         return await res.json();
       }
-    } catch (e) {}
+    } catch {}
 
-    localStorage.setItem('radha_study_hall_training_tpl', JSON.stringify({ template, trainingPrompt }));
+    localStorage.setItem(
+      'radha_study_hall_training_tpl',
+      JSON.stringify({ template, trainingPrompt })
+    );
     return { status: 'SAVED_LOCALLY', template, trainingPrompt };
   },
 

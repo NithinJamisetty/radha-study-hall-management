@@ -28,3 +28,7 @@ yarn-error.log*
 *.log
 .env
 .env.local
+
+# Local runtime security/H2 database files (never commit secrets or PII DBs)
+**/*.mv.db
+**/*.trace.db
