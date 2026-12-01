@@ -94,6 +94,7 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/
 let unauthorizedHandler: (() => void) | null = null;
 let authServerAvailable = true;
 let dataBackendAvailable = true;
+let authPrefix = `${API_BASE}/auth`;
 
 function isJsonResponse(res: Response): boolean {
   const ct = res.headers.get('content-type') || '';
@@ -101,7 +102,10 @@ function isJsonResponse(res: Response): boolean {
 }
 
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
-  const res = await fetch(`${API_BASE}${path}`, {
+  const url = path.startsWith('/auth/')
+    ? `${authPrefix}${path.slice('/auth'.length)}`
+    : `${API_BASE}${path}`;
+  const res = await fetch(url, {
     ...init,
     credentials: 'include'
   });
@@ -129,22 +133,25 @@ export const api = {
   },
 
   async authGetStatus(): Promise<AuthStatus> {
-    try {
-      const res = await apiFetch('/auth/status');
-      if (res.ok && isJsonResponse(res)) {
-        const data = await res.json();
-        // Netlify Function returns serverEnvConfigured boolean; Spring Boot does not
-        if (data.serverEnvConfigured === false) {
-          authServerAvailable = false;
-          dataBackendAvailable = false;
-          return getStandaloneAuthStatus();
+    const candidatePrefixes = [`${API_BASE}/auth`, '/.netlify/functions/auth'];
+    for (const prefix of candidatePrefixes) {
+      try {
+        authPrefix = prefix;
+        const res = await apiFetch('/auth/status');
+        if (res.ok && isJsonResponse(res)) {
+          const data = await res.json();
+          if (data.serverEnvConfigured === false) {
+            authServerAvailable = false;
+            dataBackendAvailable = false;
+            return getStandaloneAuthStatus();
+          }
+          authServerAvailable = true;
+          dataBackendAvailable = data.serverEnvConfigured !== true;
+          return data;
         }
-        authServerAvailable = true;
-        dataBackendAvailable = data.serverEnvConfigured !== true;
-        return data;
+      } catch {
+        // try next prefix
       }
-    } catch {
-      // backend unreachable (static Netlify mode)
     }
     authServerAvailable = false;
     dataBackendAvailable = false;
