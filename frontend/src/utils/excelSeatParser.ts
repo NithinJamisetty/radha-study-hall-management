@@ -455,6 +455,20 @@ function normalizeZoneValue(raw: string): ZoneType | undefined {
   return undefined;
 }
 
+function cleanStudentName(raw: string): string {
+  return raw
+    .replace(/^(?:(?:mr|mrs|ms|miss|dr|prof|sri|smt|shri|kumari|mx)\.?\s+)+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function inferGenderFromHonorific(raw: string): Gender | undefined {
+  const trimmed = raw.trim().toLowerCase();
+  if (/^(?:mrs|ms|miss|smt|kumari)\.?\s+/.test(trimmed)) return 'female';
+  if (/^(?:mr|sri|shri)\.?\s+/.test(trimmed)) return 'male';
+  return undefined;
+}
+
 function normalizeGenderValue(raw: string): Gender {
   const lower = raw.toLowerCase().trim();
   if (lower.startsWith('f') || lower.includes('girl') || lower.includes('woman') || lower.includes('lady')) {
@@ -596,8 +610,16 @@ function mapRawTableToSeatRows(table: string[][], sourceName: string, sheetName?
       parsedRow.vacate = true;
     } else {
       parsedRow.status = 'OCCUPIED';
-      if (rawName) parsedRow.name = rawName;
-      if (record.gender) parsedRow.gender = normalizeGenderValue(record.gender);
+      if (rawName) {
+        const cleanedName = cleanStudentName(rawName);
+        parsedRow.name = cleanedName || rawName;
+      }
+      if (record.gender) {
+        parsedRow.gender = normalizeGenderValue(record.gender);
+      } else if (rawName) {
+        const inferredGender = inferGenderFromHonorific(rawName);
+        if (inferredGender) parsedRow.gender = inferredGender;
+      }
       if (record.phone) parsedRow.phone = normalizePhoneText(record.phone);
       if (record.shift) parsedRow.shift = normalizeShiftValue(record.shift);
       if (record.monthlyFee) {
@@ -618,7 +640,9 @@ function mapRawTableToSeatRows(table: string[][], sourceName: string, sheetName?
         }
       }
       if (record.feeStatus) parsedRow.feeStatus = normalizeFeeStatusValue(record.feeStatus);
-      if (record.lockerNumber) parsedRow.lockerNumber = record.lockerNumber;
+      if (record.lockerNumber) {
+        parsedRow.lockerNumber = record.lockerNumber.replace(/\.0+$/, '').trim();
+      }
       if (record.admissionDate) parsedRow.admissionDate = normalizeDateString(record.admissionDate);
       if (record.validUntil) parsedRow.validUntil = normalizeDateString(record.validUntil);
       if (record.examTarget) parsedRow.examTarget = record.examTarget;

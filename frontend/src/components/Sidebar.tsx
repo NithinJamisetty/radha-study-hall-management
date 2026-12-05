@@ -21,6 +21,9 @@ interface SidebarProps {
   openReportsModal: () => void;
   pendingReportCount: number;
   occupiedSeats: number;
+  totalSeats?: number;
+  acSeats?: number;
+  nonAcSeats?: number;
   onInstallApp: () => void;
   onLogout: () => void;
   canInstall: boolean;
@@ -31,6 +34,9 @@ export const Sidebar: React.FC<SidebarProps> = ({
   setActiveTab,
   pendingReportCount,
   occupiedSeats,
+  totalSeats = 100,
+  acSeats = 55,
+  nonAcSeats = 45,
   onInstallApp,
   onLogout
 }) => {
@@ -87,7 +93,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
                 : 'bg-teal-500/20 text-teal-300 border-teal-400/20'
             }`}
           >
-            {occupiedSeats}/100
+            {occupiedSeats}/{totalSeats}
           </span>
         </button>
 
@@ -164,7 +170,7 @@ export const Sidebar: React.FC<SidebarProps> = ({
             className="w-9 h-9 object-contain drop-shadow"
           />
           <div>
-            <div className="text-[11px] font-bold text-white">100 Seats (55 AC / 45 Non-AC)</div>
+            <div className="text-[11px] font-bold text-white">{totalSeats} Seats ({acSeats} AC / {nonAcSeats} Non-AC)</div>
             <div className="text-[10px] text-emerald-400 flex items-center gap-1 mt-0.5">
               <ShieldCheck className="w-3 h-3" />
               <span>Excel Synced Live</span>

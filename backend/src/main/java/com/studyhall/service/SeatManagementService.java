@@ -365,9 +365,18 @@ public class SeatManagementService {
     }
 
     private void applyOccupantToSeat(SeatEntity seat, Map<String, Object> occupant) {
+        String rawName = str(occupant.get("name"), "Student");
+        String cleanedName = rawName.replaceFirst("(?i)^(?:(?:mr|mrs|ms|miss|dr|prof|sri|smt|shri|kumari|mx)\\.?\\s+)+", "")
+                .replaceAll("\\s+", " ")
+                .trim();
+        if (cleanedName.isEmpty()) cleanedName = rawName;
         seat.setStatus("OCCUPIED");
-        seat.setOccupantName(str(occupant.get("name"), "Student"));
-        seat.setGender(normalizeGender(str(occupant.get("gender"), "male")));
+        seat.setOccupantName(cleanedName);
+        String rawGender = str(occupant.get("gender"), "");
+        if (rawGender.isEmpty() && rawName.toLowerCase(Locale.ROOT).matches("^(?:mrs|ms|miss|smt|kumari)\\.?\\s+.*")) {
+            rawGender = "female";
+        }
+        seat.setGender(normalizeGender(rawGender.isEmpty() ? "male" : rawGender));
         seat.setPhone(formatPhone(occupant.get("phone")));
         seat.setShift(normalizeShift(str(occupant.get("shift"), "Full Day")));
 
@@ -377,7 +386,11 @@ public class SeatManagementService {
         int fee = parseFee(occupant.get("monthlyFee"), defaultFee);
         seat.setMonthlyFee(fee);
         seat.setFeeStatus(normalizeFeeStatus(str(occupant.get("feeStatus"), "PAID")));
-        seat.setLockerNumber(blankToNull(str(occupant.get("lockerNumber"), "")));
+        String locker = blankToNull(str(occupant.get("lockerNumber"), ""));
+        if (locker != null && locker.endsWith(".0")) {
+            locker = locker.substring(0, locker.length() - 2);
+        }
+        seat.setLockerNumber(locker);
         seat.setAdmissionDate(str(occupant.get("admissionDate"), LocalDate.now().toString()));
         seat.setValidUntil(str(occupant.get("validUntil"), LocalDate.now().plusDays(30).toString()));
         seat.setExamTarget(str(occupant.get("examTarget"), "Competitive Exams"));

@@ -278,6 +278,9 @@ export default function App() {
         openReportsModal={() => setIsModalOpen(true)}
         pendingReportCount={stats?.todayReport?.status === 'PENDING_APPROVAL' ? 1 : 0}
         occupiedSeats={seatSummary.occupied}
+        totalSeats={seatSummary.total || 100}
+        acSeats={seatSummary.halls.find((h) => h.zone === 'AC')?.total ?? 55}
+        nonAcSeats={seatSummary.halls.find((h) => h.zone === 'NON_AC')?.total ?? 45}
         onInstallApp={() => setIsInstallModalOpen(true)}
         onLogout={handleLogout}
         canInstall={true}

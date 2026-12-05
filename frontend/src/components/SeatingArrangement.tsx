@@ -70,6 +70,23 @@ interface SeatingArrangementProps {
 
 type StatusFilter = 'ALL' | 'MALE' | 'FEMALE' | 'EMPTY' | 'FEE_PENDING' | 'EXPIRING';
 
+function formatChairShortName(fullName: string): string {
+  const cleaned = fullName
+    .replace(/^(?:(?:mr|mrs|ms|miss|dr|prof|sri|smt|shri|kumari|mx)\.?\s+)+/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  if (!cleaned) return 'Student';
+  const words = cleaned.split(' ').filter(Boolean);
+  if (
+    words.length > 1 &&
+    words[0].replace(/[^a-zA-Z]/g, '').length <= 2 &&
+    /[a-zA-Z]{2,}/.test(words[1])
+  ) {
+    return words[1].replace(/[.,]+$/, '');
+  }
+  return words[0].replace(/[.,]+$/, '') || cleaned;
+}
+
 /**
  * Light Blue & Light Purple 3D Study Chair + Desk Visual.
  * Male = Light Blue (#E0F2FE / #7DD3FC), Female = Light Purple (#F3E8FF / #D8B4FE), Empty = Crisp White Outline.
@@ -1357,7 +1374,7 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
                             />
                             <span className="mt-1 text-[9px] font-bold text-slate-700 max-w-[52px] truncate leading-none">
                               {seat.status === 'OCCUPIED' && seat.occupant
-                                ? seat.occupant.name.split(' ')[0]
+                                ? formatChairShortName(seat.occupant.name)
                                 : 'Empty'}
                             </span>
 
