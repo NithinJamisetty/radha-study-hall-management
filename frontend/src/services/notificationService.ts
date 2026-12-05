@@ -436,7 +436,14 @@ class NotificationService {
       return { subscribed: false, subscriberCount: 0, message: 'Service Worker unavailable.' };
     }
 
+    const existingReg = await navigator.serviceWorker.getRegistration();
+    if (!existingReg) {
+      await navigator.serviceWorker.register('/sw.js');
+    } else {
+      void existingReg.update().catch(() => {});
+    }
     const reg = await navigator.serviceWorker.ready;
+
     try {
       const regAny = reg as any;
       if (regAny.periodicSync?.register) {
@@ -447,10 +454,13 @@ class NotificationService {
     }
 
     if (!('PushManager' in window)) {
+      const isIOS = /iphone|ipad|ipod/i.test(navigator.userAgent);
       return {
         subscribed: false,
         subscriberCount: 0,
-        message: 'Install as Home Screen app first so Web Push is supported.'
+        message: isIOS
+          ? 'On iPhone, close Safari bookmark, tap Share → Add to Home Screen, open from the Home Screen icon, then tap Enable Background Push Alerts.'
+          : 'Install as Home Screen app first so Web Push is supported.'
       };
     }
 

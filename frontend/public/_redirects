@@ -1,2 +1,4 @@
-/api/auth/*  /.netlify/functions/auth/:splat  200!
-/*           /index.html                    200
+/api/auth/*   /.netlify/functions/auth/:splat   200!
+/api/cloud/*  /.netlify/functions/cloud/:splat  200!
+/api/push/*   /.netlify/functions/push/:splat   200!
+/*            /index.html                       200

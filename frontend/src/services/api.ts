@@ -103,6 +103,8 @@ let dataBackendAvailable = true;
 let cloudDbActive = false;
 let cloudEngineName: string | null = null;
 let authPrefix = `${API_BASE}/auth`;
+let cloudPrefix = `${API_BASE}/cloud`;
+let pushPrefix = `${API_BASE}/push`;
 
 function isJsonResponse(res: Response): boolean {
   const ct = res.headers.get('content-type') || '';
@@ -112,12 +114,23 @@ function isJsonResponse(res: Response): boolean {
 async function apiFetch(path: string, init: RequestInit = {}): Promise<Response> {
   const url = path.startsWith('/auth/')
     ? `${authPrefix}${path.slice('/auth'.length)}`
+    : path.startsWith('/cloud/')
+    ? `${cloudPrefix}${path.slice('/cloud'.length)}`
+    : path.startsWith('/push/')
+    ? `${pushPrefix}${path.slice('/push'.length)}`
     : `${API_BASE}${path}`;
   const res = await fetch(url, {
     ...init,
     credentials: 'include'
   });
-  if (res.status === 401 && !path.startsWith('/auth/') && unauthorizedHandler && dataBackendAvailable) {
+  if (
+    res.status === 401 &&
+    !path.startsWith('/auth/') &&
+    !path.startsWith('/cloud/') &&
+    !path.startsWith('/push/') &&
+    unauthorizedHandler &&
+    dataBackendAvailable
+  ) {
     unauthorizedHandler();
   }
   return res;
@@ -654,18 +667,22 @@ export const api = {
     canUndoSeat?: boolean;
     appState?: Record<string, unknown>;
   } | null> {
-    try {
-      const res = await apiFetch('/cloud/state');
-      if (res.ok && isJsonResponse(res)) {
-        const data = await res.json();
-        if (data?.ok) {
-          cloudDbActive = true;
-          cloudEngineName = data.engine || 'netlify-blobs';
-          return data;
+    const candidatePrefixes = [`${API_BASE}/cloud`, '/.netlify/functions/cloud'];
+    for (const prefix of candidatePrefixes) {
+      try {
+        cloudPrefix = prefix;
+        const res = await apiFetch('/cloud/state');
+        if (res.ok && isJsonResponse(res)) {
+          const data = await res.json();
+          if (data?.ok) {
+            cloudDbActive = true;
+            cloudEngineName = data.engine || 'netlify-blobs';
+            return data;
+          }
         }
+      } catch {
+        // try next prefix
       }
-    } catch {
-      // cloud endpoint unavailable in pure local vite without netlify dev
     }
     return null;
   },
@@ -710,12 +727,18 @@ export const api = {
   },
 
   async pushGetStatus(): Promise<{ publicKey: string; subscriberCount: number } | null> {
-    try {
-      const res = await apiFetch('/push/vapid-public-key');
-      if (res.ok && isJsonResponse(res)) {
-        return await res.json();
+    const candidatePrefixes = [`${API_BASE}/push`, '/.netlify/functions/push'];
+    for (const prefix of candidatePrefixes) {
+      try {
+        pushPrefix = prefix;
+        const res = await apiFetch('/push/vapid-public-key');
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
+      } catch {
+        // try next prefix
       }
-    } catch {}
+    }
     return null;
   },
 

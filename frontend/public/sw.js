@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studyhall-pwa-v5';
+const CACHE_NAME = 'studyhall-pwa-v6';
 
 let autoAlertsEnabled = true;
 let scheduledMessages = {};
@@ -14,7 +14,10 @@ self.addEventListener('activate', (event) => {
 });
 
 self.addEventListener('fetch', (event) => {
-  if (event.request.url.includes('/api/')) {
+  if (
+    event.request.url.includes('/api/') ||
+    event.request.url.includes('/.netlify/functions/')
+  ) {
     return;
   }
   event.respondWith(
