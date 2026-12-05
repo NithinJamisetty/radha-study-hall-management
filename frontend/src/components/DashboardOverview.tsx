@@ -13,14 +13,29 @@ import {
   ArrowRight,
   Armchair,
   Wind,
-  Fan
+  Fan,
+  Plus,
+  Trash2,
+  QrCode,
+  TrendingUp
 } from 'lucide-react';
 import { DashboardStats, api } from '../services/api.ts';
-import { SeatSummary } from '../services/seatService.ts';
+import { SeatRecord, SeatSummary } from '../services/seatService.ts';
+import {
+  ExpenseCategory,
+  addExpenseEntry,
+  computeMonthlyPnL,
+  deleteExpenseEntry,
+  getExpenses,
+  getHallSettings,
+  getWaitlist,
+  saveHallSettings
+} from '../services/operationsStore.ts';
 import { GoogleSheetSyncModal } from './GoogleSheetSyncModal.tsx';
 
 interface DashboardOverviewProps {
   stats: DashboardStats | null;
+  seats?: SeatRecord[];
   seatSummary: SeatSummary;
   openReviewModal: () => void;
   switchToChat: () => void;
@@ -30,6 +45,7 @@ interface DashboardOverviewProps {
 
 export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   stats,
+  seats = [],
   seatSummary,
   openReviewModal,
   switchToChat,
@@ -39,6 +55,40 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
   const [sendingNow, setSendingNow] = useState(false);
   const [copied, setCopied] = useState(false);
   const [isSheetModalOpen, setIsSheetModalOpen] = useState(false);
+  const [expenses, setExpenses] = useState(() => getExpenses());
+  const [expCategory, setExpCategory] = useState<ExpenseCategory>('Electricity / AC');
+  const [expAmount, setExpAmount] = useState('');
+  const [expDesc, setExpDesc] = useState('');
+  const [expPaidVia, setExpPaidVia] = useState<'UPI' | 'Cash' | 'Bank'>('UPI');
+  const [upiInput, setUpiInput] = useState(() => getHallSettings().upiId);
+  const [upiSavedMsg, setUpiSavedMsg] = useState(false);
+
+  const pnl = computeMonthlyPnL(seats, expenses);
+  const waitlistCount = getWaitlist().length;
+
+  const handleAddExpense = (e: React.FormEvent) => {
+    e.preventDefault();
+    const amt = Number.parseInt(expAmount, 10);
+    if (!amt || amt <= 0) return;
+    const next = addExpenseEntry({
+      date: new Date().toISOString().slice(0, 10),
+      category: expCategory,
+      description: expDesc.trim() || expCategory,
+      amount: amt,
+      paidVia: expPaidVia
+    });
+    setExpenses(next);
+    setExpAmount('');
+    setExpDesc('');
+  };
+
+  const handleSaveUpi = (e: React.FormEvent) => {
+    e.preventDefault();
+    const cur = getHallSettings();
+    saveHallSettings({ ...cur, upiId: upiInput.trim() });
+    setUpiSavedMsg(true);
+    setTimeout(() => setUpiSavedMsg(false), 2500);
+  };
 
   const isOverdue =
     stats?.todayReport?.status === 'OVERDUE_PENDING_DISPATCH' ||
@@ -414,6 +464,190 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                 {nonAcZone?.femaleCount ?? 13}F
               </div>
             </div>
+          </div>
+        </div>
+      </div>
+
+      {/* Monthly Revenue, Expenses & Net Profit + UPI ID Settings */}
+      <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+        <div className="lg:col-span-7 bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs space-y-4">
+          <div className="flex flex-wrap items-center justify-between gap-2">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-emerald-50 border border-emerald-200/80 text-emerald-700 flex items-center justify-center">
+                <TrendingUp className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                  Monthly Net Profit &amp; Expense Ledger
+                </h3>
+                <p className="text-xs text-slate-500">
+                  {pnl.monthKey} &bull; Syncs across Cloud DB
+                </p>
+              </div>
+            </div>
+            {waitlistCount > 0 && (
+              <button
+                type="button"
+                onClick={() => onNavigateTab && onNavigateTab('seats')}
+                className="px-3 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-full text-[11px] font-bold cursor-pointer"
+              >
+                {waitlistCount} Student{waitlistCount > 1 ? 's' : ''} in Waitlist &rarr;
+              </button>
+            )}
+          </div>
+
+          <div className="grid grid-cols-3 gap-3">
+            <div className="p-3.5 rounded-2xl bg-emerald-50/70 border border-emerald-200/70">
+              <div className="text-[10px] font-bold uppercase text-emerald-700">Paid Fees</div>
+              <div className="text-base sm:text-lg font-black text-emerald-950 mt-1 tabular-nums">
+                ₹{pnl.totalCollected.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-emerald-700">
+                ₹{pnl.pendingReceivables.toLocaleString()} pending
+              </div>
+            </div>
+
+            <div className="p-3.5 rounded-2xl bg-rose-50/70 border border-rose-200/70">
+              <div className="text-[10px] font-bold uppercase text-rose-700">Expenses</div>
+              <div className="text-base sm:text-lg font-black text-rose-950 mt-1 tabular-nums">
+                ₹{pnl.totalExpenses.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-rose-700">{pnl.expenseCount} bills logged</div>
+            </div>
+
+            <div
+              className={`p-3.5 rounded-2xl border ${
+                pnl.netProfit >= 0
+                  ? 'bg-sky-50/70 border-sky-200/70'
+                  : 'bg-rose-100/70 border-rose-300'
+              }`}
+            >
+              <div className="text-[10px] font-bold uppercase text-slate-600">Net Profit</div>
+              <div className="text-base sm:text-lg font-black text-slate-900 mt-1 tabular-nums">
+                ₹{pnl.netProfit.toLocaleString()}
+              </div>
+              <div className="text-[10px] text-slate-500">Collected minus bills</div>
+            </div>
+          </div>
+
+          <form onSubmit={handleAddExpense} className="grid grid-cols-1 sm:grid-cols-12 gap-2 pt-2 border-t border-slate-100">
+            <select
+              value={expCategory}
+              onChange={(e) => setExpCategory(e.target.value as ExpenseCategory)}
+              className="sm:col-span-4 px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-800 focus:outline-none"
+            >
+              <option value="Electricity / AC">Electricity / AC</option>
+              <option value="Hall Rent">Hall Rent</option>
+              <option value="Wi-Fi / Internet">Wi-Fi / Internet</option>
+              <option value="Water & Cleaning">Water &amp; Cleaning</option>
+              <option value="Staff Salary">Staff Salary</option>
+              <option value="Maintenance">Maintenance</option>
+              <option value="Other">Other</option>
+            </select>
+            <input
+              type="number"
+              required
+              min="1"
+              value={expAmount}
+              onChange={(e) => setExpAmount(e.target.value)}
+              placeholder="Amount (₹)"
+              className="sm:col-span-3 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            />
+            <input
+              type="text"
+              value={expDesc}
+              onChange={(e) => setExpDesc(e.target.value)}
+              placeholder="Note (e.g. Water cans)"
+              className="sm:col-span-3 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            />
+            <button
+              type="submit"
+              className="sm:col-span-2 py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add</span>
+            </button>
+          </form>
+
+          {expenses.length > 0 && (
+            <div className="space-y-1.5 max-h-36 overflow-y-auto pr-1">
+              {expenses.slice(0, 6).map((item) => (
+                <div
+                  key={item.id}
+                  className="flex items-center justify-between text-xs px-3 py-1.5 rounded-xl bg-slate-50 border border-slate-200/70"
+                >
+                  <div className="truncate pr-2">
+                    <span className="font-bold text-slate-800">{item.category}</span>
+                    <span className="text-slate-500"> &bull; {item.description} ({item.date})</span>
+                  </div>
+                  <div className="flex items-center gap-2 flex-shrink-0">
+                    <span className="font-bold text-rose-700 tabular-nums">
+                      -₹{item.amount.toLocaleString()}
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => setExpenses(deleteExpenseEntry(item.id))}
+                      className="text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Delete expense"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+
+        {/* UPI Payment ID & Direct Links Config */}
+        <div className="lg:col-span-5 bg-white rounded-3xl p-6 border border-slate-200/80 shadow-xs flex flex-col justify-between space-y-4">
+          <div className="space-y-2">
+            <div className="flex items-center gap-3">
+              <div className="w-10 h-10 rounded-2xl bg-sky-50 border border-sky-200/80 text-sky-700 flex items-center justify-center">
+                <QrCode className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="font-bold text-sm sm:text-base text-slate-900">
+                  UPI Payment Link Setup
+                </h3>
+                <p className="text-xs text-slate-500">
+                  Auto-included in WhatsApp Fee Reminders &amp; Receipts
+                </p>
+              </div>
+            </div>
+
+            <form onSubmit={handleSaveUpi} className="space-y-2.5 pt-2">
+              <label className="block text-[11px] font-bold text-slate-600">
+                Study Hall UPI ID
+              </label>
+              <div className="flex gap-2">
+                <input
+                  type="text"
+                  value={upiInput}
+                  onChange={(e) => setUpiInput(e.target.value)}
+                  placeholder="e.g., radhastudyhall@ybl"
+                  className="flex-1 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl text-slate-900 focus:outline-none focus:border-emerald-500"
+                />
+                <button
+                  type="submit"
+                  className="px-4 py-2 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                >
+                  Save UPI
+                </button>
+              </div>
+              {upiSavedMsg && (
+                <p className="text-[11px] font-bold text-emerald-700">
+                  ✓ UPI ID saved &amp; synced to WhatsApp Fee Reminders!
+                </p>
+              )}
+            </form>
+          </div>
+
+          <div className="p-3.5 rounded-2xl bg-slate-50 border border-slate-200/70 text-[11px] text-slate-600 space-y-1">
+            <div className="font-bold text-slate-800">Or configure by chatting with Jarvis AI:</div>
+            <p>&bull; &ldquo;Set UPI ID to 9876543210@paytm&rdquo;</p>
+            <p>&bull; &ldquo;Add expense 4500 for electricity bill&rdquo;</p>
+            <p>&bull; &ldquo;Add Priya 9876500111 female to AC waitlist&rdquo;</p>
           </div>
         </div>
       </div>

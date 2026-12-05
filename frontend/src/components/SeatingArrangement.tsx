@@ -27,7 +27,9 @@ import {
   Box,
   Download,
   FileText,
-  Undo2
+  Undo2,
+  ClipboardList,
+  Plus
 } from 'lucide-react';
 import {
   SeatRecord,
@@ -48,6 +50,12 @@ import {
   buildWhatsAppFeeReminderText,
   exportSeatsToXlsx
 } from '../utils/excelSeatExporter.ts';
+import {
+  WaitlistEntry,
+  addWaitlistEntry,
+  getWaitlist,
+  removeWaitlistEntry
+} from '../services/operationsStore.ts';
 import { api } from '../services/api.ts';
 
 interface SeatingArrangementProps {
@@ -240,6 +248,14 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
   const [secShift, setSecShift] = useState<ShiftType>('Evening');
   const [secFee, setSecFee] = useState('1400');
   const [secFeeStatus, setSecFeeStatus] = useState<'PAID' | 'PENDING'>('PAID');
+  const [showWaitlist, setShowWaitlist] = useState(false);
+  const [waitlist, setWaitlist] = useState<WaitlistEntry[]>(() => getWaitlist());
+  const [wlName, setWlName] = useState('');
+  const [wlPhone, setWlPhone] = useState('+91 ');
+  const [wlGender, setWlGender] = useState<Gender>('male');
+  const [wlZone, setWlZone] = useState<ZoneType | 'ANY'>('AC');
+  const [wlShift, setWlShift] = useState<ShiftType>('Full Day');
+  const [wlExam, setWlExam] = useState('Competitive Exams');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const summary = useMemo(() => getSeatSummary(seats), [seats]);
@@ -436,15 +452,90 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
   const handleVacateSeat = async () => {
     if (!selectedSeat || selectedSeat.status !== 'OCCUPIED' || savingSeat) return;
     const prevName = selectedSeat.occupant?.name || 'student';
+    const vacatedZone = selectedSeat.zone;
+    const vacatedCode = selectedSeat.seatCode;
     setSavingSeat(true);
     try {
       const updated = await vacateSeat(selectedSeat.seatNumber);
       setSeats(updated);
       setIsEditing(false);
       onSeatsChanged?.(updated);
-      showToast(`Chair ${selectedSeat.seatCode} vacated (${prevName} removed)`);
+      const latestWaitlist = getWaitlist();
+      setWaitlist(latestWaitlist);
+      const waitingMatches = latestWaitlist.filter(
+        (w) => w.preferredZone === 'ANY' || w.preferredZone === vacatedZone
+      );
+      if (waitingMatches.length > 0) {
+        setShowWaitlist(true);
+        showToast(
+          `Chair ${vacatedCode} vacated (${prevName} removed) • ${waitingMatches.length} student waiting for ${vacatedZone} seat!`
+        );
+      } else {
+        showToast(`Chair ${vacatedCode} vacated (${prevName} removed)`);
+      }
     } catch {
       showToast('Failed to vacate chair.');
+    } finally {
+      setSavingSeat(false);
+    }
+  };
+
+  const handleAddToWaitlist = (e: React.FormEvent) => {
+    e.preventDefault();
+    if (!wlName.trim()) return;
+    const updated = addWaitlistEntry({
+      name: wlName.trim(),
+      gender: wlGender,
+      phone: wlPhone.trim() || '+91 9800000000',
+      preferredZone: wlZone,
+      preferredShift: wlShift,
+      examTarget: wlExam.trim() || 'Competitive Exams'
+    });
+    setWaitlist(updated);
+    setWlName('');
+    setWlPhone('+91 ');
+    showToast('Added enquiry to Waiting List');
+  };
+
+  const handleAssignFromWaitlist = async (entry: WaitlistEntry) => {
+    if (savingSeat) return;
+    const target = seats.find(
+      (s) => s.status === 'EMPTY' && (entry.preferredZone === 'ANY' || s.zone === entry.preferredZone)
+    );
+    if (!target) {
+      showToast(`No empty ${entry.preferredZone === 'ANY' ? '' : entry.preferredZone + ' '}seat available yet.`);
+      return;
+    }
+    const today = new Date().toISOString().split('T')[0];
+    const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+    const defaultFee = target.isAcZone
+      ? entry.preferredShift === 'Full Day'
+        ? 2200
+        : 1400
+      : entry.preferredShift === 'Full Day'
+      ? 1500
+      : 950;
+
+    setSavingSeat(true);
+    try {
+      const updated = await assignSeat(target.seatNumber, {
+        name: entry.name,
+        gender: entry.gender,
+        phone: entry.phone,
+        shift: entry.preferredShift,
+        monthlyFee: defaultFee,
+        feeStatus: 'PAID',
+        admissionDate: today,
+        validUntil: nextMonth,
+        examTarget: entry.examTarget
+      });
+      setSeats(updated);
+      setWaitlist(removeWaitlistEntry(entry.id));
+      onSeatsChanged?.(updated);
+      setSelectedSeatNumber(target.seatNumber);
+      showToast(`Assigned ${entry.name} from Waitlist to ${target.seatCode}`);
+    } catch {
+      showToast('Failed to assign waitlist student.');
     } finally {
       setSavingSeat(false);
     }
@@ -806,6 +897,23 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
 
             <button
               type="button"
+              onClick={() => {
+                setWaitlist(getWaitlist());
+                setShowWaitlist((v) => !v);
+              }}
+              title="View or manage student Waiting List"
+              className={`px-2.5 py-1 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer border ${
+                showWaitlist
+                  ? 'bg-slate-900 text-white border-slate-900'
+                  : 'bg-sky-50 hover:bg-sky-100 text-sky-800 border-sky-200'
+              }`}
+            >
+              <ClipboardList className="w-3.5 h-3.5" />
+              <span>Waitlist ({waitlist.length})</span>
+            </button>
+
+            <button
+              type="button"
               onClick={handleExportExcel}
               title="Export all 100 seats to Excel (.xlsx)"
               className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
@@ -834,6 +942,156 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
           </div>
         </div>
       </div>
+
+      {/* WAITING LIST DRAWER PANEL */}
+      {showWaitlist && (
+        <div className="bg-white rounded-3xl p-5 border border-sky-200/80 shadow-xs space-y-4 animate-fade-in">
+          <div className="flex items-center justify-between gap-2">
+            <div className="flex items-center gap-2.5">
+              <div className="w-9 h-9 rounded-xl bg-sky-100 text-sky-700 flex items-center justify-center">
+                <ClipboardList className="w-5 h-5" />
+              </div>
+              <div>
+                <h3 className="text-sm font-bold text-slate-900">
+                  Study Hall Waiting List ({waitlist.length})
+                </h3>
+                <p className="text-[11px] text-slate-500">
+                  Track walk-in enquiries &amp; assign immediately when an AC or Non-AC chair frees up
+                </p>
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={() => setShowWaitlist(false)}
+              className="p-1.5 rounded-xl bg-slate-100 hover:bg-slate-200 text-slate-600 cursor-pointer"
+            >
+              <X className="w-4 h-4" />
+            </button>
+          </div>
+
+          <form onSubmit={handleAddToWaitlist} className="grid grid-cols-1 sm:grid-cols-12 gap-2">
+            <input
+              type="text"
+              required
+              value={wlName}
+              onChange={(e) => setWlName(e.target.value)}
+              placeholder="Student Name"
+              className="sm:col-span-3 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            />
+            <input
+              type="tel"
+              value={wlPhone}
+              onChange={(e) => setWlPhone(e.target.value)}
+              placeholder="+91 98..."
+              className="sm:col-span-2 px-3 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            />
+            <select
+              value={wlGender}
+              onChange={(e) => setWlGender(e.target.value as Gender)}
+              className="sm:col-span-2 px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            >
+              <option value="male">Male</option>
+              <option value="female">Female</option>
+            </select>
+            <select
+              value={wlZone}
+              onChange={(e) => setWlZone(e.target.value as ZoneType | 'ANY')}
+              className="sm:col-span-2 px-2.5 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            >
+              <option value="AC">AC Wing</option>
+              <option value="NON_AC">Non-AC Wing</option>
+              <option value="ANY">Any Wing</option>
+            </select>
+            <select
+              value={wlShift}
+              onChange={(e) => setWlShift(e.target.value as ShiftType)}
+              className="sm:col-span-1 px-2 py-2 text-xs bg-slate-50 border border-slate-200 rounded-xl focus:outline-none"
+            >
+              <option value="Full Day">Full</option>
+              <option value="Morning">Morn</option>
+              <option value="Afternoon">Aft</option>
+              <option value="Evening">Eve</option>
+            </select>
+            <button
+              type="submit"
+              className="sm:col-span-2 py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl flex items-center justify-center gap-1 cursor-pointer"
+            >
+              <Plus className="w-3.5 h-3.5" />
+              <span>Add Lead</span>
+            </button>
+          </form>
+
+          {waitlist.length === 0 ? (
+            <p className="text-xs text-slate-500 py-2">
+              No students currently waiting. Add walk-in enquiries above or via AI chat.
+            </p>
+          ) : (
+            <div className="space-y-2 max-h-60 overflow-y-auto">
+              {waitlist.map((w, idx) => (
+                <div
+                  key={w.id}
+                  className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 flex flex-wrap items-center justify-between gap-2"
+                >
+                  <div className="flex items-center gap-2.5">
+                    <span className="w-6 h-6 rounded-lg bg-slate-900 text-white text-[10px] font-bold flex items-center justify-center">
+                      #{idx + 1}
+                    </span>
+                    <div>
+                      <div className="text-xs font-bold text-slate-900 flex items-center gap-1.5">
+                        <span>{w.name}</span>
+                        <span
+                          className={`px-1.5 py-0.2 rounded-full text-[9px] font-bold ${
+                            w.gender === 'female' ? 'bg-purple-100 text-purple-800' : 'bg-sky-100 text-sky-800'
+                          }`}
+                        >
+                          {w.gender === 'female' ? 'Female' : 'Male'}
+                        </span>
+                        <span className="px-1.5 py-0.2 rounded-full text-[9px] font-bold bg-teal-100 text-teal-800">
+                          {w.preferredZone}
+                        </span>
+                      </div>
+                      <div className="text-[11px] text-slate-500">
+                        {w.phone} &bull; {w.preferredShift} &bull; Added {w.createdAt}
+                      </div>
+                    </div>
+                  </div>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={() => handleAssignFromWaitlist(w)}
+                      className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[11px] font-bold cursor-pointer"
+                    >
+                      Assign Free Seat
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        api.openWhatsAppToPhone(
+                          w.phone,
+                          `Hello ${w.name}, a ${w.preferredZone === 'ANY' ? '' : w.preferredZone + ' '}study seat just became available at Radha Study Hall! Reply YES to confirm your ${w.preferredShift} slot.`
+                        )
+                      }
+                      className="px-2.5 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-[11px] font-bold flex items-center gap-1 cursor-pointer"
+                    >
+                      <MessageCircle className="w-3 h-3" />
+                      <span>Offer</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setWaitlist(removeWaitlistEntry(w.id))}
+                      className="p-1.5 text-slate-400 hover:text-rose-600 cursor-pointer"
+                      title="Remove from waitlist"
+                    >
+                      <Trash2 className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
+        </div>
+      )}
 
       {/* 3. CHAIR FLOOR PLAN + PERSON DETAILS INSPECTOR */}
       <div className="grid grid-cols-1 xl:grid-cols-12 gap-6 items-start">

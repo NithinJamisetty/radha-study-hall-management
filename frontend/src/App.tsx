@@ -32,6 +32,15 @@ import {
   setJarvisMemoriesCloudSync,
   JarvisMemory
 } from './services/jarvisEngine.ts';
+import {
+  ExpenseEntry,
+  HallSettings,
+  WaitlistEntry,
+  saveExpenses,
+  saveHallSettings,
+  saveWaitlist,
+  setOperationsCloudSync
+} from './services/operationsStore.ts';
 import type { DailyReportItem } from './services/api.ts';
 import { JarvisAlertToast } from './components/JarvisAlertToast.tsx';
 import { RefreshCw, Smartphone, FileText, Bell, BellOff, Clock, LogOut, ShieldCheck, Cloud } from 'lucide-react';
@@ -124,6 +133,15 @@ export default function App() {
     if (Array.isArray(appState.memories) && appState.memories.length > 0) {
       saveJarvisMemories(appState.memories as JarvisMemory[], true);
     }
+    if (appState.hallSettings && typeof appState.hallSettings === 'object') {
+      saveHallSettings(appState.hallSettings as HallSettings, true);
+    }
+    if (Array.isArray(appState.waitlist)) {
+      saveWaitlist(appState.waitlist as WaitlistEntry[], true);
+    }
+    if (Array.isArray(appState.expenses)) {
+      saveExpenses(appState.expenses as ExpenseEntry[], true);
+    }
     if (appState.chatHistory && typeof appState.chatHistory === 'object') {
       const remoteChat = appState.chatHistory as { savedAt?: number; messages?: unknown[] };
       const localRaw = localStorage.getItem('radha_jarvis_chat_history_v1');
@@ -181,6 +199,7 @@ export default function App() {
     if (!authStatus?.authenticated) {
       setLocalEngineCloudSync(null);
       setJarvisMemoriesCloudSync(null);
+      setOperationsCloudSync(null);
       return;
     }
 
@@ -191,6 +210,9 @@ export default function App() {
       });
       setJarvisMemoriesCloudSync((memories) => {
         void api.cloudSaveAppState({ memories });
+      });
+      setOperationsCloudSync((patch) => {
+        void api.cloudSaveAppState(patch);
       });
 
       const pushState = await notificationService.getBackgroundPushState();
@@ -204,6 +226,7 @@ export default function App() {
       clearInterval(interval);
       setLocalEngineCloudSync(null);
       setJarvisMemoriesCloudSync(null);
+      setOperationsCloudSync(null);
     };
   }, [authStatus?.authenticated, loadStats, pullLatestCloudState]);
 
@@ -469,6 +492,7 @@ export default function App() {
           {activeTab === 'dashboard' && (
             <DashboardOverview
               stats={stats}
+              seats={seats}
               seatSummary={seatSummary}
               openReviewModal={() => setIsModalOpen(true)}
               switchToChat={() => setActiveTab('chat')}

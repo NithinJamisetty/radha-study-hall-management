@@ -16,6 +16,17 @@ import {
   buildWhatsAppFeeReminderText,
   exportSeatsToXlsx
 } from './excelSeatExporter.ts';
+import {
+  ExpenseCategory,
+  addExpenseEntry,
+  addWaitlistEntry,
+  computeMonthlyPnL,
+  getExpenses,
+  getHallSettings,
+  getWaitlist,
+  removeWaitlistEntry,
+  saveHallSettings
+} from '../services/operationsStore.ts';
 import { api } from '../services/api.ts';
 
 export interface PendingSeatAction {
@@ -254,7 +265,7 @@ function extractOccupantFieldsFromText(text: string, allowBareName = false): Ext
     ) ||
     /\b(?:assign|put|add|seat)\s+([A-Za-z][A-Za-z.\s]{1,40}?)\s+(?:to|in|at|on)\b/i.exec(text) ||
     /\b(?:update|change|rename|set)\s+([A-Za-z][A-Za-z.\s]{1,40}?)\s+(?:in|on|at)\b/i.exec(text) ||
-    /\b(?:update|change|rename|edit|set|assign|put|add)\s+([A-Za-z][A-Za-z.\s]{1,40}?)(?=$|,|;|\b(?:phone|mobile|gender|male|female|girl|boy|shift|morning|afternoon|evening|full\s*day|fee|paid|pending|locker|exam)\b)/i.exec(
+    /\b(?:update|change|rename|edit|set|assign|put|add)\s+([A-Za-z][A-Za-z.\s]{1,40}?)(?=$|,|;|\d|\b(?:phone|mobile|gender|male|female|girl|boy|shift|morning|afternoon|evening|full\s*day|fee|paid|pending|locker|exam)\b)/i.exec(
       strippedText
     );
 
@@ -384,10 +395,191 @@ export async function tryHandleNaturalSeatCommand(
   }
 
   const mentionsSeatOrZone =
-    /\bseat\b|\bchair\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b/i.test(lower);
+    /\bseat\b|\bchair\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b|\bupi\b|\bwait\s*list\b|\bwaiting\s+list\b|\bexpense\b|\bspent\b|\bnet\s*profit\b|\bp&l\b|\bprofit\b/i.test(lower);
 
   if (!mentionsSeatOrZone) {
     return { handled: false, reply: '' };
+  }
+
+  // -2. UPI ID setup / query
+  if (/\bupi\b/i.test(lower)) {
+    const upiMatch = /([a-zA-Z0-9._-]{2,}@[a-zA-Z0-9.-]{2,})/i.exec(trimmed);
+    if (upiMatch) {
+      const current = getHallSettings();
+      saveHallSettings({ ...current, upiId: upiMatch[1] });
+      return {
+        handled: true,
+        reply: `💳 Saved study hall UPI ID **${upiMatch[1]}**! All WhatsApp Fee Reminders & Receipts will now include your UPI ID and instant Pay link.`,
+        pendingSeatAction: null
+      };
+    }
+    const settings = getHallSettings();
+    return {
+      handled: true,
+      reply: settings.upiId
+        ? `💳 Current Study Hall UPI ID: **${settings.upiId}** (${settings.upiPayeeName}). To change it, type e.g. \`Set UPI ID to yourname@ybl\`.`
+        : '💳 No UPI ID saved yet. Set one anytime by typing e.g. `Set UPI ID to radhastudyhall@ybl`.',
+      pendingSeatAction: null
+    };
+  }
+
+  // -1. Expense logging & Monthly Net Profit
+  if (/\b(?:expense|spent|paid\s+bill|electricity\s+bill|water\s+bill|wifi\s+bill|hall\s+rent|cleaner\s+salary)\b/i.test(lower) && /\d{2,6}/.test(trimmed) && !/\bseat\b/i.test(lower)) {
+    const amtMatch = /(?:₹|rs\.?|inr)?\s*(\d{2,6})/i.exec(trimmed);
+    const amount = amtMatch ? Number.parseInt(amtMatch[1], 10) : 0;
+    if (amount > 0) {
+      let category: ExpenseCategory = 'Other';
+      if (/electric|power|ac\b|current|bill/i.test(lower)) category = 'Electricity / AC';
+      else if (/rent|lease/i.test(lower)) category = 'Hall Rent';
+      else if (/wifi|wi-fi|internet|broadband/i.test(lower)) category = 'Wi-Fi / Internet';
+      else if (/water|clean|sweeper|housekeeping/i.test(lower)) category = 'Water & Cleaning';
+      else if (/salary|staff|warden/i.test(lower)) category = 'Staff Salary';
+      else if (/repair|maint|plumb|fan/i.test(lower)) category = 'Maintenance';
+
+      const paidVia: 'UPI' | 'Cash' | 'Bank' = /\bcash\b/i.test(lower)
+        ? 'Cash'
+        : /\bbank|neft|imps\b/i.test(lower)
+        ? 'Bank'
+        : 'UPI';
+
+      const desc = trimmed
+        .replace(/^(?:add|log|record)\s+expense\s*/i, '')
+        .replace(/(?:₹|rs\.?|inr)?\s*\d{2,6}\s*(?:for|on)?\s*/i, '')
+        .trim() || category;
+
+      const updatedExpenses = addExpenseEntry({
+        date: new Date().toISOString().slice(0, 10),
+        category,
+        description: desc,
+        amount,
+        paidVia
+      });
+      const currentSeats = await fetchSeats();
+      const pnl = computeMonthlyPnL(currentSeats, updatedExpenses);
+      return {
+        handled: true,
+        reply:
+          `🧾 Logged **₹${amount.toLocaleString()}** expense under **${category}** (${paidVia}).\n` +
+          `• Gross Collected Fees: **₹${pnl.totalCollected.toLocaleString()}**\n` +
+          `• Month Expenses: **₹${pnl.totalExpenses.toLocaleString()}**\n` +
+          `• Net Monthly Profit: **₹${pnl.netProfit.toLocaleString()}**`,
+        pendingSeatAction: null
+      };
+    }
+  }
+
+  if (/\b(?:net\s*profit|monthly\s*profit|p&l|show\s+expenses?|check\s+expenses?)\b/i.test(lower)) {
+    const currentSeats = await fetchSeats();
+    const expenses = getExpenses();
+    const pnl = computeMonthlyPnL(currentSeats, expenses);
+    const recentExp = expenses
+      .slice(0, 5)
+      .map((e) => `• ${e.date}: ${e.category} — ₹${e.amount.toLocaleString()} (${e.description})`)
+      .join('\n');
+    return {
+      handled: true,
+      reply:
+        `📈 **Monthly Profit & Loss (${pnl.monthKey})**\n` +
+        `• Fee Revenue Collected: **₹${pnl.totalCollected.toLocaleString()}**\n` +
+        `• Pending Fee Receivables: ₹${pnl.pendingReceivables.toLocaleString()}\n` +
+        `• Total Expenses (${pnl.expenseCount}): **₹${pnl.totalExpenses.toLocaleString()}**\n` +
+        `• **Net Profit: ₹${pnl.netProfit.toLocaleString()}**` +
+        (recentExp ? `\n\nRecent Expenses:\n${recentExp}` : '\n\nTip: Log expenses anytime, e.g. `Add expense 4500 for electricity bill`'),
+      pendingSeatAction: null
+    };
+  }
+
+  // 0. Waiting List commands (Add / Show / Assign)
+  if (/\b(?:wait\s*list|waiting\s+list)\b/i.test(lower)) {
+    if (/\b(?:assign|move|allocate)\b/i.test(lower)) {
+      const list = getWaitlist();
+      if (list.length === 0) {
+        return { handled: true, reply: '🪑 The waiting list is currently empty.', pendingSeatAction: null };
+      }
+      const numMatch = /#?(\d+)/.exec(lower);
+      const entryIdx = numMatch ? Math.max(0, Math.min(list.length - 1, Number.parseInt(numMatch[1], 10) - 1)) : 0;
+      const entry = list[entryIdx];
+      const liveSeats = await fetchSeats();
+      const specificSeat = resolveSeatFromText(trimmed, liveSeats);
+      const target =
+        specificSeat && specificSeat.status === 'EMPTY'
+          ? specificSeat
+          : liveSeats.find(
+              (s) =>
+                s.status === 'EMPTY' &&
+                (entry.preferredZone === 'ANY' || s.zone === entry.preferredZone)
+            );
+      if (!target) {
+        return {
+          handled: true,
+          reply: `⚠️ No empty seat available for **${entry.name}** (${entry.preferredZone} zone).`,
+          pendingSeatAction: null
+        };
+      }
+      const occ = buildMergedOccupant(target, {
+        name: entry.name,
+        gender: entry.gender,
+        phone: entry.phone,
+        shift: entry.preferredShift,
+        examTarget: entry.examTarget
+      });
+      const updatedSeats = await assignSeat(target.seatNumber, occ);
+      removeWaitlistEntry(entry.id);
+      return {
+        handled: true,
+        reply: `🎉 Assigned waitlisted student **${entry.name}** to **${target.seatCode}** (${target.hall}) and removed from waitlist!`,
+        seats: updatedSeats,
+        seatActionCard: buildCardSummary('ASSIGNED', target, occ),
+        pendingSeatAction: null
+      };
+    }
+
+    if (/\b(?:add|put|register|new)\b/i.test(lower)) {
+      const cleanedForWaitlist = trimmed.replace(
+        /\b(?:(?:to|in|into|on|for)\s+(?:the\s+)?)?(?:(?:non[\s-]?ac|na|ac)\s+)?(?:wait\s*list|waiting\s+list)\b/gi,
+        ''
+      );
+      const fields = extractOccupantFieldsFromText(cleanedForWaitlist, false);
+      if (fields.name) {
+        const prefZone: ZoneType | 'ANY' = /\bnon[\s-]?ac\b|\bna\b/i.test(lower)
+          ? 'NON_AC'
+          : /\bac\b/i.test(lower)
+          ? 'AC'
+          : 'ANY';
+        const gender = fields.gender ?? inferGenderFromName(fields.name) ?? 'male';
+        const list = addWaitlistEntry({
+          name: fields.name,
+          gender,
+          phone: fields.phone || '+91 9800000000',
+          preferredZone: prefZone,
+          preferredShift: fields.shift || 'Full Day',
+          examTarget: fields.examTarget || 'Competitive Exams',
+          notes: fields.notes
+        });
+        return {
+          handled: true,
+          reply: `📝 Added **${fields.name}** (${gender}, ${prefZone} Zone, ${fields.shift || 'Full Day'}) to Waiting List #${list.length}!`,
+          pendingSeatAction: null
+        };
+      }
+    }
+
+    const list = getWaitlist();
+    if (list.length === 0) {
+      return {
+        handled: true,
+        reply: '📝 Waiting List is empty right now. Add someone like: `Add Ramesh Kumar 9876543210 male to AC waitlist`.',
+        pendingSeatAction: null
+      };
+    }
+    const formatted = list
+      .map((w, idx) => `${idx + 1}. **${w.name}** (${w.gender}) — ${w.preferredZone} • ${w.preferredShift} • ${w.phone}`)
+      .join('\n');
+    return {
+      handled: true,
+      reply: `📝 **Study Hall Waiting List (${list.length})**\n${formatted}\n\nSay \`Assign waitlist #1\` to seat the next student automatically.`,
+      pendingSeatAction: null
+    };
   }
 
   // 0a. Undo last seat change

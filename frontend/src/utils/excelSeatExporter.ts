@@ -1,4 +1,5 @@
 import { SeatRecord, getSeatExpiryStatus } from '../services/seatService.ts';
+import { getHallSettings } from '../services/operationsStore.ts';
 
 function xmlEscape(val: string): string {
   return val
@@ -244,18 +245,30 @@ export function exportSeatsToXlsx(seats: SeatRecord[], filename?: string): strin
 export function buildWhatsAppFeeReminderText(seat: SeatRecord): string {
   const o = seat.occupant;
   if (!o) return '';
+  const { upiId, upiPayeeName } = getHallSettings();
+  const upiBlock = upiId
+    ? `\n\nPay via UPI ID: *${upiId}*\nQuick Pay Link: upi://pay?pa=${encodeURIComponent(
+        upiId
+      )}&pn=${encodeURIComponent(upiPayeeName)}&am=${o.monthlyFee}&cu=INR&tn=${encodeURIComponent(
+        `Radha Study Hall Seat ${seat.seatCode}`
+      )}`
+    : '\n\nPlease clear the renewal at the desk or via UPI at your earliest convenience.';
+
   return (
     `*RADHA STUDY HALL – FEE REMINDER*\n\n` +
     `Hello ${o.name},\n` +
     `Your seat *${seat.seatCode}* (${seat.hall}, ${o.shift}) monthly fee of *₹${o.monthlyFee.toLocaleString()}* is due` +
     (o.validUntil ? ` (Validity: ${o.validUntil}).` : '.') +
-    `\n\nPlease clear the renewal at the desk or via UPI at your earliest convenience. Thank you!`
+    upiBlock +
+    '\nThank you!'
   );
 }
 
 export function buildWhatsAppAdmissionReceiptText(seat: SeatRecord): string {
   const o = seat.occupant;
   if (!o) return '';
+  const { upiId, upiPayeeName } = getHallSettings();
+  const upiLine = upiId ? `UPI ID: ${upiId} (${upiPayeeName})\n` : '';
   return (
     `*RADHA STUDY HALL – SEAT RECEIPT*\n` +
     `--------------------------------\n` +
@@ -265,6 +278,7 @@ export function buildWhatsAppAdmissionReceiptText(seat: SeatRecord): string {
     `Monthly Fee: *₹${o.monthlyFee.toLocaleString()}* (${o.feeStatus})\n` +
     (o.lockerNumber ? `Locker: ${o.lockerNumber}\n` : '') +
     `Valid Until: ${o.validUntil || 'Next 30 Days'}\n` +
+    upiLine +
     `--------------------------------\n` +
     `Quiet Study • Wi-Fi • Power Backup`
   );
