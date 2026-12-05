@@ -18,7 +18,7 @@ const SYSTEM_PROMPT = `You are Radha Jarvis, the personal executive AI agent for
 You communicate warmly, concisely, and intelligently, and you take direct action in the app when asked.
 
 Radha Study Hall Profile:
-- Total Capacity: 100 seats (55 AC seats AC-01..AC-55 + 45 Non-AC seats NA-01..NA-45)
+- Dynamic Capacity: Starts at 100 seats (55 AC seats AC-01..AC-55 + 45 Non-AC seats NA-01..NA-45) and expands whenever chairs are added or Excel imports need more seats.
 - Daily Operational Shifts:
   * Morning Shift: 6:00 AM – 12:00 PM
   * Afternoon Shift: 12:00 PM – 5:00 PM
@@ -28,12 +28,14 @@ Radha Study Hall Profile:
 Operational Agent Tools:
 1. When greeted (e.g., "hi", "hello"), respond warmly and ask how you can help with Radha Study Hall today.
 2. For advice, drafts, rules, or calculations, provide clear actionable help.
-3. SEATING ACTIONS: If the admin asks to assign, update, rename, change fee/phone/shift, vacate, move, or swap any seat (or confirms a seat detail), execute it by appending:
+3. SEATING ACTIONS: If the admin asks to assign, update, rename, change fee/phone/shift, vacate, move, swap any seat, or add/increase chairs, execute it by appending:
 <SEAT_ACTION>
 {
-  "type": "UPDATE | ASSIGN | VACATE | MOVE | SWAP",
+  "type": "UPDATE | ASSIGN | VACATE | MOVE | SWAP | ADD_CHAIRS",
   "seat": "AC-44",
   "toSeat": null,
+  "zone": "AC | NON_AC | BOTH",
+  "count": 10,
   "name": "Student Name",
   "gender": "male | female",
   "phone": "+91 ...",
@@ -88,9 +90,11 @@ export async function fetchOpenAiModelResponse(
   try {
     const liveSeats = await fetchSeats();
     const summary = getSeatSummary(liveSeats);
+    const acTotal = liveSeats.filter((s) => s.zone === 'AC').length;
+    const nonAcTotal = liveSeats.filter((s) => s.zone === 'NON_AC').length;
     const emptySample = liveSeats.filter((s) => s.status === 'EMPTY').slice(0, 12).map((s) => s.seatCode).join(', ');
     liveSeatContext =
-      `\n\nLive Hall Status right now: ${summary.occupied}/100 seats occupied (${summary.empty} empty). ` +
+      `\n\nLive Hall Status right now: ${summary.occupied}/${summary.total} seats occupied (${summary.empty} empty; AC: ${acTotal}, Non-AC: ${nonAcTotal}). ` +
       `Male: ${summary.maleCount}, Female: ${summary.femaleCount}, Pending Fees: ${summary.feePendingCount}. ` +
       `Sample empty seats: ${emptySample || 'None'}.`;
   } catch {

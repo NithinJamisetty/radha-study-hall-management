@@ -4,10 +4,12 @@ import {
   SeatRecord,
   ShiftType,
   ZoneType,
+  addChairs,
   assignSeat,
   bulkImportSeats,
   fetchSeats,
   getSeatExpiryStatus,
+  getSeatSummary,
   undoLastSeatChange,
   vacateSeat
 } from '../services/seatService.ts';
@@ -61,10 +63,12 @@ export interface SeatAgentExecutionResult {
 }
 
 export interface StructuredSeatToolPayload {
-  type?: 'UPDATE' | 'ASSIGN' | 'VACATE' | 'MOVE' | 'SWAP' | 'QUERY';
+  type?: 'UPDATE' | 'ASSIGN' | 'VACATE' | 'MOVE' | 'SWAP' | 'QUERY' | 'ADD_CHAIRS' | 'INCREASE_CHAIRS';
   seat?: string | number;
   toSeat?: string | number;
   toZone?: 'AC' | 'NON_AC';
+  zone?: 'AC' | 'NON_AC' | 'BOTH';
+  count?: number;
   name?: string;
   gender?: 'male' | 'female';
   phone?: string;
@@ -114,30 +118,43 @@ function titleCase(str: string): string {
     .join(' ');
 }
 
+function findSeatInZoneByIndex(seats: SeatRecord[], zone: ZoneType, num: number): SeatRecord | null {
+  if (num < 1) return null;
+  const prefix = zone === 'AC' ? 'AC' : 'NA';
+  const expectedCode = `${prefix}-${String(num).padStart(2, '0')}`;
+  const byCode = seats.find((s) => s.zone === zone && s.seatCode.toUpperCase() === expectedCode);
+  if (byCode) return byCode;
+  const zoneSeats = seats.filter((s) => s.zone === zone);
+  return zoneSeats[num - 1] ?? null;
+}
+
 export function resolveSeatFromText(text: string, seats: SeatRecord[]): SeatRecord | null {
   const raw = text.trim();
-  const codeAcMatch = /\bac[\s-]?0*(\d{1,2})\b/i.exec(raw);
+  const codeAcMatch = /\bac[\s-]?0*(\d{1,3})\b/i.exec(raw);
   if (codeAcMatch) {
     const num = Number.parseInt(codeAcMatch[1], 10);
-    if (num >= 1 && num <= 55) return seats.find((s) => s.seatNumber === num) ?? null;
+    const hit = findSeatInZoneByIndex(seats, 'AC', num);
+    if (hit) return hit;
   }
 
-  const codeNaMatch = /\b(?:non[\s-]?ac|na)[\s-]?0*(\d{1,2})\b/i.exec(raw);
+  const codeNaMatch = /\b(?:non[\s-]?ac|na)[\s-]?0*(\d{1,3})\b/i.exec(raw);
   if (codeNaMatch) {
     const idx = Number.parseInt(codeNaMatch[1], 10);
-    if (idx >= 1 && idx <= 45) return seats.find((s) => s.seatNumber === 55 + idx) ?? null;
+    const hit = findSeatInZoneByIndex(seats, 'NON_AC', idx);
+    if (hit) return hit;
   }
 
-  const seatNumMatch = /\b(?:seat(?:\s+(?:no|number|#))?|chair(?:\s+(?:no|number|#))?|#)\s*:?\s*0*(\d{1,3})\b/i.exec(raw);
+  const seatNumMatch = /\b(?:seat(?:\s+(?:no|number|#))?|chair(?:\s+(?:no|number|#))?|cabin(?:\s+(?:no|number|#))?|#)\s*:?\s*0*(\d{1,3})\b/i.exec(raw);
   if (seatNumMatch) {
     const num = Number.parseInt(seatNumMatch[1], 10);
     const mentionsNonAc = /\bnon[\s-]?ac\b|\bna\b/i.test(raw);
     const mentionsAc = !mentionsNonAc && /\bac\b/i.test(raw);
     if (mentionsNonAc) {
-      if (num >= 1 && num <= 45) return seats.find((s) => s.seatNumber === 55 + num) ?? null;
-      if (num >= 56 && num <= 100) return seats.find((s) => s.seatNumber === num) ?? null;
+      const hit = findSeatInZoneByIndex(seats, 'NON_AC', num);
+      if (hit) return hit;
     } else if (mentionsAc) {
-      if (num >= 1 && num <= 55) return seats.find((s) => s.seatNumber === num) ?? null;
+      const hit = findSeatInZoneByIndex(seats, 'AC', num);
+      if (hit) return hit;
     }
     return seats.find((s) => s.seatNumber === num) ?? null;
   }
@@ -148,10 +165,11 @@ export function resolveSeatFromText(text: string, seats: SeatRecord[]): SeatReco
     const num = Number.parseInt(reversedMatch[1], 10);
     const zoneToken = reversedMatch[2].toLowerCase();
     if (zoneToken.startsWith('n')) {
-      if (num >= 1 && num <= 45) return seats.find((s) => s.seatNumber === 55 + num) ?? null;
-      if (num >= 56 && num <= 100) return seats.find((s) => s.seatNumber === num) ?? null;
-    } else if (num >= 1 && num <= 55) {
-      return seats.find((s) => s.seatNumber === num) ?? null;
+      const hit = findSeatInZoneByIndex(seats, 'NON_AC', num);
+      if (hit) return hit;
+    } else {
+      const hit = findSeatInZoneByIndex(seats, 'AC', num);
+      if (hit) return hit;
     }
   }
 
@@ -395,7 +413,7 @@ export async function tryHandleNaturalSeatCommand(
   }
 
   const mentionsSeatOrZone =
-    /\bseat\b|\bchair\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b|\bupi\b|\bwait\s*list\b|\bwaiting\s+list\b|\bexpense\b|\bspent\b|\bnet\s*profit\b|\bp&l\b|\bprofit\b/i.test(lower);
+    /\bseats?\b|\bchairs?\b|\bcabins?\b|\bcapacity\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b|\bupi\b|\bwait\s*list\b|\bwaiting\s+list\b|\bexpense\b|\bspent\b|\bnet\s*profit\b|\bp&l\b|\bprofit\b/i.test(lower);
 
   if (!mentionsSeatOrZone) {
     return { handled: false, reply: '' };
@@ -588,7 +606,7 @@ export async function tryHandleNaturalSeatCommand(
       const restored = await undoLastSeatChange();
       return {
         handled: true,
-        reply: '↩️ Reverted the last seating change cleanly across all 100 seats!',
+        reply: `↩️ Reverted the last seating change cleanly across all ${restored.length} seats!`,
         seats: restored,
         pendingSeatAction: null
       };
@@ -603,12 +621,74 @@ export async function tryHandleNaturalSeatCommand(
 
   const seats = await fetchSeats();
 
+  // 0a-2. Increase / Add Chairs or Seats ("increase the chairs", "add 10 non-ac chairs", "set AC chairs to 65")
+  const wantsChairIncrease =
+    /\b(?:increase|expand|extend|grow|raise|add\s+more|add\s+\d+|more)\b[\s\S]*\b(?:chairs?|seats?|cabins?|capacity)\b/i.test(lower) ||
+    /\b(?:set|make)\b[\s\S]*\b(?:chairs?|seats?|cabins?|capacity)\b[\s\S]*\bto\s+\d+\b/i.test(lower) ||
+    /\b(?:chairs?|seats?|cabins?)\b[\s\S]*\b(?:not\s+sufficient|insufficient|not\s+enough|short|full|increase)\b/i.test(lower);
+  const targetsSingleSpecificSeat = /\b(?:seat|chair|cabin)\s*(?:no|number|#)?\s*\d+\b/i.test(lower);
+
+  if (wantsChairIncrease && !targetsSingleSpecificSeat && !/\b(?:revenue|occupancy|price|fee|fees)\b/i.test(lower)) {
+    const zone: ZoneType | 'BOTH' = /\bnon[\s-]?ac\b|\bna\b/i.test(lower)
+      ? 'NON_AC'
+      : /\bac\b/i.test(lower)
+      ? 'AC'
+      : 'BOTH';
+
+    const curAc = seats.filter((s) => s.zone === 'AC').length;
+    const curNonAc = seats.filter((s) => s.zone === 'NON_AC').length;
+    const curScopeTotal = zone === 'AC' ? curAc : zone === 'NON_AC' ? curNonAc : seats.length;
+
+    const toMatch = /\b(?:to|till|upto|up\s+to)\s+(\d{1,3})\b/i.exec(lower);
+    const byMatch =
+      /\b(?:by|add|plus|\+)\s+(\d{1,3})\b/i.exec(lower) ||
+      /\b(\d{1,3})\s+(?:more\s+|extra\s+|new\s+)?(?:(?:non[\s-]?ac|na|ac)\s+)?(?:chairs?|seats?|cabins?)\b/i.exec(lower);
+
+    let addCount = 0;
+    if (toMatch) {
+      const targetTotal = Number.parseInt(toMatch[1], 10);
+      if (targetTotal <= curScopeTotal) {
+        const label = zone === 'AC' ? 'AC Zone' : zone === 'NON_AC' ? 'Non-AC Zone' : 'Study Hall';
+        return {
+          handled: true,
+          reply: `🪑 **${label}** already has **${curScopeTotal} chairs** (AC: ${curAc}, Non-AC: ${curNonAc}). To add more, say e.g. \`Add 10 chairs\` or \`Increase ${zone === 'NON_AC' ? 'Non-AC' : 'AC'} chairs to ${curScopeTotal + 10}\`.`,
+          pendingSeatAction: null
+        };
+      }
+      addCount = targetTotal - curScopeTotal;
+    } else if (byMatch) {
+      addCount = Number.parseInt(byMatch[1], 10);
+    } else {
+      addCount = zone === 'BOTH' ? 10 : 5;
+    }
+
+    if (addCount > 0) {
+      const res = await addChairs(zone, addCount);
+      const nextSummary = getSeatSummary(res.seats);
+      const nextAc = nextSummary.halls.find((h) => h.zone === 'AC')?.total ?? 0;
+      const nextNonAc = nextSummary.halls.find((h) => h.zone === 'NON_AC')?.total ?? 0;
+      const parts: string[] = [];
+      if (res.addedAc > 0) parts.push(`+${res.addedAc} AC`);
+      if (res.addedNonAc > 0) parts.push(`+${res.addedNonAc} Non-AC`);
+
+      return {
+        handled: true,
+        reply:
+          `🪑 Increased seating capacity by **${res.addedAc + res.addedNonAc} chairs** (${parts.join(', ')})!\n` +
+          `• Total Chairs Now: **${nextSummary.total}** (AC: ${nextAc} • Non-AC: ${nextNonAc})\n` +
+          `• Empty Chairs Available: **${nextSummary.empty}**`,
+        seats: res.seats,
+        pendingSeatAction: null
+      };
+    }
+  }
+
   // 0b. Export seating sheet to Excel
   if (/\b(?:export|download)\b[\s\S]*\b(?:seat|seating|excel|xlsx|roster|sheet)\b/i.test(lower)) {
     const fileName = exportSeatsToXlsx(seats);
     return {
       handled: true,
-      reply: `📥 Downloaded **${fileName}** with all 100 AC & Non-AC seats, student details, fee statuses, and shared 2nd-shift records!`,
+      reply: `📥 Downloaded **${fileName}** with all ${seats.length} AC & Non-AC seats, student details, fee statuses, and shared 2nd-shift records!`,
       pendingSeatAction: null
     };
   }
@@ -658,7 +738,7 @@ export async function tryHandleNaturalSeatCommand(
     return {
       handled: true,
       reply:
-        `📊 **Live Monthly Revenue Snapshot (${occupied.length}/100 Seats Occupied)**\n` +
+        `📊 **Live Monthly Revenue Snapshot (${occupied.length}/${seats.length} Seats Occupied)**\n` +
         `• Paid Primary Fees: **₹${paidSum.toLocaleString()}**\n` +
         `• Pending / Overdue Fees: **₹${pendingSum.toLocaleString()}** (${occupied.filter((s) => s.occupant?.feeStatus === 'PENDING').length} students)\n` +
         (sharedBonus > 0 ? `• Shared 2nd-Shift Fees: **₹${sharedBonus.toLocaleString()}**\n` : '') +
@@ -874,6 +954,18 @@ export async function executeStructuredSeatToolAction(
 ): Promise<SeatAgentExecutionResult> {
   const seats = await fetchSeats();
   const actionType = (payload.type || 'UPDATE').toUpperCase();
+
+  if (actionType === 'ADD_CHAIRS' || actionType === 'INCREASE_CHAIRS') {
+    const zone = payload.zone || 'BOTH';
+    const count = Math.max(1, Math.min(200, Math.round(payload.count || 10)));
+    const res = await addChairs(zone, count);
+    const nextSummary = getSeatSummary(res.seats);
+    return {
+      handled: true,
+      reply: `🪑 Increased seating capacity by **${res.addedAc + res.addedNonAc} chairs** (now ${nextSummary.total} total seats).`,
+      seats: res.seats
+    };
+  }
 
   if (actionType === 'VACATE') {
     const target = resolveSeatRefValue(payload.seat, seats);

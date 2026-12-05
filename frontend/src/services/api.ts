@@ -354,6 +354,22 @@ export const api = {
     return res.json();
   },
 
+  async addChairsOnServer(zone: 'AC' | 'NON_AC' | 'BOTH', count: number) {
+    if (!dataBackendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
+    const res = await apiFetch('/seats/add', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ zone, count })
+    });
+    if (!res.ok || !isJsonResponse(res)) {
+      const errData = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((errData as { error?: string }).error || 'Failed to add chairs');
+    }
+    return res.json();
+  },
+
   async sendMessage(
     message: string,
     username = 'admin',

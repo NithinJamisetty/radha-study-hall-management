@@ -116,7 +116,7 @@ export default function App() {
     if (!cloudState?.ok) return;
 
     setCloudSyncedEngine(cloudState.engine || 'netlify-blobs');
-    if (Array.isArray(cloudState.seats) && cloudState.seats.length === 100) {
+    if (Array.isArray(cloudState.seats) && cloudState.seats.length > 0) {
       setStandaloneSeatCacheFromCloud(cloudState.seats as SeatRecord[]);
     }
 
@@ -316,7 +316,8 @@ export default function App() {
               </h1>
               <p className="text-[11px] text-emerald-600 font-semibold capitalize">
                 {activeTab === 'dashboard' && 'Dashboard Overview'}
-                {activeTab === 'seats' && 'Seating Arrangement • 55 AC + 45 Non-AC'}
+                {activeTab === 'seats' &&
+                  `Seating Arrangement • ${seatSummary.halls.find((h) => h.zone === 'AC')?.total ?? 55} AC + ${seatSummary.halls.find((h) => h.zone === 'NON_AC')?.total ?? 45} Non-AC`}
                 {activeTab === 'chat' && 'AI Chat Assistant'}
                 {activeTab === 'training' && 'Bot Report Studio'}
                 {activeTab === 'reports' && 'WhatsApp Daily Reports'}

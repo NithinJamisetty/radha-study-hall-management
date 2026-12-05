@@ -62,6 +62,20 @@ public class SeatController {
         }
     }
 
+    @PostMapping("/add")
+    public ResponseEntity<?> addChairs(@RequestBody Map<String, Object> body) {
+        String zone = body.get("zone") != null ? String.valueOf(body.get("zone")) : "BOTH";
+        int count = 5;
+        if (body.get("count") instanceof Number n) {
+            count = n.intValue();
+        } else if (body.get("count") != null) {
+            try {
+                count = Integer.parseInt(String.valueOf(body.get("count")).trim());
+            } catch (NumberFormatException ignored) {}
+        }
+        return ResponseEntity.ok(seatService.addChairs(zone, count));
+    }
+
     @PostMapping("/bulk-import")
     @SuppressWarnings("unchecked")
     public ResponseEntity<?> bulkImportSeats(@RequestBody Map<String, Object> body) {

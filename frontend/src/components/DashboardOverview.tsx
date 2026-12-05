@@ -210,7 +210,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
               className="px-4 py-2 bg-white/15 hover:bg-white/25 text-white text-xs font-semibold rounded-xl border border-white/20 flex items-center gap-1.5 transition-colors cursor-pointer"
             >
               <Armchair className="w-4 h-4 text-emerald-300" />
-              <span>Seating Map ({seatSummary.occupied}/100)</span>
+              <span>Seating Map ({seatSummary.occupied}/{totalSeats})</span>
             </button>
 
             <button
@@ -256,7 +256,7 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </p>
           </div>
           <div className="text-[10px] text-emerald-700 font-bold border-t border-slate-100 pt-2 flex items-center justify-between">
-            <span>55 AC &bull; 45 Non-AC</span>
+            <span>{acZone?.total ?? 55} AC &bull; {nonAcZone?.total ?? 45} Non-AC</span>
             <ArrowRight className="w-3 h-3" />
           </div>
         </div>
@@ -351,10 +351,10 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
             </div>
             <div>
               <h3 className="font-bold text-sm sm:text-base text-slate-900">
-                Seating Arrangement Snapshot (100 Chairs)
+                Seating Arrangement Snapshot ({totalSeats} Chairs)
               </h3>
               <p className="text-xs text-slate-500">
-                {seatSummary.occupied} taken &bull; {seatSummary.empty} empty across 55 AC and 45 Non-AC seats
+                {seatSummary.occupied} taken &bull; {seatSummary.empty} empty across {acZone?.total ?? 55} AC and {nonAcZone?.total ?? 45} Non-AC seats
               </p>
             </div>
           </div>
@@ -432,11 +432,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <Wind className="w-4 h-4 text-teal-600" /> AC Zone
                 </span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-teal-700 border border-teal-200">
-                  55 Seats
+                  {acZone?.total ?? 55} Seats
                 </span>
               </div>
               <div className="text-lg font-black text-slate-900">
-                {acZone?.occupied ?? 44} / 55
+                {acZone?.occupied ?? 44} / {acZone?.total ?? 55}
               </div>
               <div className="text-[11px] font-semibold text-teal-700">
                 {acZone?.empty ?? 11} empty &bull; {acZone?.maleCount ?? 27}M /{' '}
@@ -453,11 +453,11 @@ export const DashboardOverview: React.FC<DashboardOverviewProps> = ({
                   <Fan className="w-4 h-4 text-slate-600" /> Non-AC
                 </span>
                 <span className="text-[10px] font-bold px-2 py-0.5 rounded-full bg-white text-slate-600 border border-slate-200">
-                  45 Seats
+                  {nonAcZone?.total ?? 45} Seats
                 </span>
               </div>
               <div className="text-lg font-black text-slate-900">
-                {nonAcZone?.occupied ?? 33} / 45
+                {nonAcZone?.occupied ?? 33} / {nonAcZone?.total ?? 45}
               </div>
               <div className="text-[11px] font-semibold text-slate-600">
                 {nonAcZone?.empty ?? 12} empty &bull; {nonAcZone?.maleCount ?? 20}M /{' '}

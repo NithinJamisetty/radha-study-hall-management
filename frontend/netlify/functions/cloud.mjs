@@ -35,7 +35,7 @@ export default async (req) => {
         ok: true,
         engine: getStorageBackendName(),
         seats,
-        canUndoSeat: Array.isArray(undoSnapshot) && undoSnapshot.length === 100,
+        canUndoSeat: Array.isArray(undoSnapshot) && undoSnapshot.length > 0,
         appState: appState || {}
       });
     }
@@ -49,17 +49,17 @@ export default async (req) => {
         ok: true,
         engine: getStorageBackendName(),
         seats,
-        canUndo: Array.isArray(undoSnapshot) && undoSnapshot.length === 100
+        canUndo: Array.isArray(undoSnapshot) && undoSnapshot.length > 0
       });
     }
 
     if (method === 'PUT' && path.endsWith('/seats')) {
       const body = await req.json();
-      if (!Array.isArray(body?.seats) || body.seats.length !== 100) {
-        return jsonRes(400, { error: 'Expected 100 seats array.' });
+      if (!Array.isArray(body?.seats) || body.seats.length === 0) {
+        return jsonRes(400, { error: 'Expected non-empty seats array.' });
       }
       const prevSeats = await readCloudDoc('seats_v1', null);
-      if (Array.isArray(prevSeats) && prevSeats.length === 100 && body.saveUndo !== false) {
+      if (Array.isArray(prevSeats) && prevSeats.length > 0 && body.saveUndo !== false) {
         await writeCloudDoc('seat_undo_snapshot_v1', prevSeats);
       }
       await writeCloudDoc('seats_v1', body.seats);
@@ -67,13 +67,13 @@ export default async (req) => {
         ok: true,
         engine: getStorageBackendName(),
         seats: body.seats,
-        canUndo: Array.isArray(prevSeats) && prevSeats.length === 100
+        canUndo: Array.isArray(prevSeats) && prevSeats.length > 0
       });
     }
 
     if (method === 'POST' && path.endsWith('/seats/undo')) {
       const undoSnapshot = await readCloudDoc('seat_undo_snapshot_v1', null);
-      if (!Array.isArray(undoSnapshot) || undoSnapshot.length !== 100) {
+      if (!Array.isArray(undoSnapshot) || undoSnapshot.length === 0) {
         return jsonRes(404, { error: 'No previous seat state available to undo.' });
       }
       const currentSeats = await readCloudDoc('seats_v1', null);

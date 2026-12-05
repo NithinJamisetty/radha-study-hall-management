@@ -191,7 +191,8 @@ function findBestSheetPath(workbookXml: string | null, relsXml: string | null, e
       const id = rel.getAttribute('Id') ?? '';
       const target = rel.getAttribute('Target') ?? '';
       if (id && target) {
-        const clean = target.startsWith('/') ? target.slice(1) : target.startsWith('xl/') ? target : `xl/${target}`;
+        const stripped = target.replace(/^(\.\.\/)+/, '');
+        const clean = stripped.startsWith('/') ? stripped.slice(1) : stripped.startsWith('xl/') ? stripped : `xl/${stripped}`;
         relMap.set(id, clean);
       }
     }
@@ -300,51 +301,111 @@ async function extractXlsxTable(file: File): Promise<{ table: string[][]; sheetN
   return { table, sheetName };
 }
 
-function splitDelimitedLine(line: string, delimiter: string): string[] {
-  const out: string[] = [];
+function detectDelimiter(text: string): string {
+  let inQuotes = false;
+  let tabs = 0;
+  let semis = 0;
+  let commas = 0;
+  for (let i = 0; i < text.length; i++) {
+    const ch = text[i];
+    if (ch === '"') {
+      if (inQuotes && text[i + 1] === '"') {
+        i++;
+      } else {
+        inQuotes = !inQuotes;
+      }
+    } else if (!inQuotes) {
+      if (ch === '\n' || ch === '\r') {
+        if (tabs + semis + commas > 0) break;
+      } else if (ch === '\t') tabs++;
+      else if (ch === ';') semis++;
+      else if (ch === ',') commas++;
+    }
+  }
+  if (tabs > 0 && tabs >= commas) return '\t';
+  if (semis > 0 && commas === 0) return ';';
+  return ',';
+}
+
+function parseDelimitedTable(text: string): string[][] {
+  const clean = text.replace(/^\uFEFF/, '');
+  if (!clean.trim()) return [];
+  const delimiter = detectDelimiter(clean);
+  const rows: string[][] = [];
+  let row: string[] = [];
   let cur = '';
   let inQuotes = false;
 
-  for (let i = 0; i < line.length; i++) {
-    const ch = line[i];
+  for (let i = 0; i < clean.length; i++) {
+    const ch = clean[i];
     if (ch === '"') {
-      if (inQuotes && line[i + 1] === '"') {
+      if (inQuotes && clean[i + 1] === '"') {
         cur += '"';
         i++;
       } else {
         inQuotes = !inQuotes;
       }
     } else if (ch === delimiter && !inQuotes) {
-      out.push(cur.trim());
+      row.push(cur.trim());
       cur = '';
+    } else if ((ch === '\r' || ch === '\n') && !inQuotes) {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      row.push(cur.trim());
+      if (row.some((c) => c.length > 0)) {
+        rows.push(row);
+      }
+      row = [];
+      cur = '';
+    } else if ((ch === '\r' || ch === '\n') && inQuotes) {
+      if (ch === '\r' && clean[i + 1] === '\n') i++;
+      cur += ' ';
     } else {
       cur += ch;
     }
   }
-  out.push(cur.trim());
-  return out;
+
+  row.push(cur.trim());
+  if (row.some((c) => c.length > 0)) {
+    rows.push(row);
+  }
+  return rows;
 }
 
-function parseDelimitedTable(text: string): string[][] {
-  const clean = text.replace(/^\uFEFF/, '');
-  const lines = clean.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length === 0) return [];
-  const sample = lines[0];
-  const delimiter = sample.includes('\t') ? '\t' : sample.includes(';') && !sample.includes(',') ? ';' : ',';
-  return lines.map((l) => splitDelimitedLine(l, delimiter));
-}
+const MONTH_HEADER_NAMES = new Set([
+  'january', 'february', 'march', 'april', 'may', 'june',
+  'july', 'august', 'september', 'october', 'november', 'december',
+  'jan', 'feb', 'mar', 'apr', 'jun', 'jul', 'aug', 'sep', 'sept', 'oct', 'nov', 'dec'
+]);
 
-function detectHeaderMapping(headers: string[]): Map<number, CanonicalField> {
+function detectHeaderMappingDetails(headers: string[]): {
+  map: Map<number, CanonicalField>;
+  monthFeeCols: number[];
+} {
   const map = new Map<number, CanonicalField>();
   const usedFields = new Set<CanonicalField>();
+  const monthFeeCols: number[] = [];
 
   headers.forEach((raw, idx) => {
     const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
     if (!norm) return;
 
+    if (MONTH_HEADER_NAMES.has(norm)) {
+      monthFeeCols.push(idx);
+      return;
+    }
+
     let field: CanonicalField | null = null;
     if (norm.includes('seatcode') || norm === 'code' || norm === 'chair') field = 'seatCode';
-    else if (norm.includes('seatno') || norm.includes('seatnum') || norm === 'seat' || norm === 'desk' || norm === 'slot' || norm === 'chairno') field = 'seatNumber';
+    else if (
+      norm.includes('seatno') ||
+      norm.includes('seatnum') ||
+      norm.includes('cabin') ||
+      norm.includes('chairno') ||
+      norm.includes('chairnum') ||
+      norm === 'seat' ||
+      norm === 'desk' ||
+      norm === 'slot'
+    ) field = 'seatNumber';
     else if (norm.includes('zone') || norm.includes('hall') || norm.includes('acnonac') || norm === 'ac') field = 'zone';
     else if (norm === 'name' || norm.includes('studentname') || norm.includes('fullname') || norm.includes('occupant') || norm === 'student') field = 'name';
     else if (norm.includes('gender') || norm === 'sex' || norm === 'mf') field = 'gender';
@@ -365,7 +426,25 @@ function detectHeaderMapping(headers: string[]): Map<number, CanonicalField> {
     }
   });
 
-  return map;
+  // Secondary fallback mappings for common register headers (Date/Time -> admissionDate, Qualification -> examTarget)
+  headers.forEach((raw, idx) => {
+    if (map.has(idx)) return;
+    const norm = raw.toLowerCase().replace(/[^a-z0-9]/g, '');
+    if (!norm) return;
+    if (!usedFields.has('admissionDate') && (norm === 'datetime' || norm === 'timestamp' || norm === 'date')) {
+      map.set(idx, 'admissionDate');
+      usedFields.add('admissionDate');
+    } else if (!usedFields.has('examTarget') && (norm.includes('qualification') || norm.includes('degree') || norm.includes('education'))) {
+      map.set(idx, 'examTarget');
+      usedFields.add('examTarget');
+    }
+  });
+
+  return { map, monthFeeCols };
+}
+
+function detectHeaderMapping(headers: string[]): Map<number, CanonicalField> {
+  return detectHeaderMappingDetails(headers).map;
 }
 
 function normalizeZoneValue(raw: string): ZoneType | undefined {
@@ -407,6 +486,8 @@ function normalizeDateString(raw: string): string | undefined {
     return formatExcelDateSerial(Number.parseFloat(trimmed));
   }
   if (/^\d{4}-\d{2}-\d{2}$/.test(trimmed)) return trimmed;
+  const isoPrefixMatch = /^(\d{4}-\d{2}-\d{2})(?:[T\s].*)?$/.exec(trimmed);
+  if (isoPrefixMatch) return isoPrefixMatch[1];
   const dmyMatch = /^(\d{1,2})[/-](\d{1,2})[/-](\d{2,4})$/.exec(trimmed);
   if (dmyMatch) {
     const first = Number.parseInt(dmyMatch[1], 10);
@@ -433,18 +514,22 @@ function mapRawTableToSeatRows(table: string[][], sourceName: string, sheetName?
 
   let headerRowIdx = 0;
   let mapping = new Map<number, CanonicalField>();
-  for (let r = 0; r < Math.min(table.length, 6); r++) {
-    const candidate = detectHeaderMapping(table[r]);
-    const fields = new Set(candidate.values());
+  let monthFeeCols: number[] = [];
+  for (let r = 0; r < Math.min(table.length, 15); r++) {
+    const candidate = detectHeaderMappingDetails(table[r]);
+    const fields = new Set(candidate.map.values());
     if (fields.has('name') || fields.has('seatCode') || fields.has('seatNumber')) {
       headerRowIdx = r;
-      mapping = candidate;
+      mapping = candidate.map;
+      monthFeeCols = candidate.monthFeeCols;
       break;
     }
   }
 
   if (mapping.size === 0) {
-    mapping = detectHeaderMapping(table[0]);
+    const fallback = detectHeaderMappingDetails(table[0]);
+    mapping = fallback.map;
+    monthFeeCols = fallback.monthFeeCols;
   }
 
   const detectedColumns = Array.from(mapping.values()).map((f) => FIELD_LABELS[f]);
@@ -492,6 +577,14 @@ function mapRawTableToSeatRows(table: string[][], sourceName: string, sheetName?
 
     const rawStatus = (record.status ?? '').trim().toUpperCase();
     const rawName = (record.name ?? '').trim();
+    const normName = rawName.toLowerCase().replace(/[^a-z]/g, '');
+    if (
+      (MONTH_HEADER_NAMES.has(normName) || /^(total|subtotal|grandtotal)$/.test(normName)) &&
+      !rawSeatRef &&
+      !record.phone
+    ) {
+      continue;
+    }
     const isVacant =
       rawStatus === 'EMPTY' ||
       rawStatus === 'VACANT' ||
@@ -511,6 +604,17 @@ function mapRawTableToSeatRows(table: string[][], sourceName: string, sheetName?
         const feeNum = Number.parseFloat(record.monthlyFee.replace(/[^0-9.]/g, ''));
         if (Number.isFinite(feeNum) && feeNum > 0) {
           parsedRow.monthlyFee = Math.round(feeNum);
+        }
+      }
+      if (!parsedRow.monthlyFee && monthFeeCols.length > 0) {
+        for (let m = monthFeeCols.length - 1; m >= 0; m--) {
+          const cellVal = (cells[monthFeeCols[m]] ?? '').trim();
+          if (!cellVal) continue;
+          const feeNum = Number.parseFloat(cellVal.replace(/[^0-9.]/g, ''));
+          if (Number.isFinite(feeNum) && feeNum > 0 && feeNum <= 50000) {
+            parsedRow.monthlyFee = Math.round(feeNum);
+            break;
+          }
         }
       }
       if (record.feeStatus) parsedRow.feeStatus = normalizeFeeStatusValue(record.feeStatus);
@@ -561,14 +665,18 @@ export function parseSeatSpreadsheetText(text: string, sourceName = 'Pasted Exce
 
 export function looksLikeSpreadsheetText(text: string): boolean {
   const trimmed = text.trim();
-  const lines = trimmed.split(/\r?\n/).filter((l) => l.trim().length > 0);
-  if (lines.length < 2) return false;
-  const firstLine = lines[0];
-  const hasDelimiter = firstLine.includes('\t') || (firstLine.match(/,/g)?.length ?? 0) >= 2;
-  if (!hasDelimiter) return false;
-  const mapping = detectHeaderMapping(splitDelimitedLine(firstLine, firstLine.includes('\t') ? '\t' : ','));
-  const fields = new Set(mapping.values());
-  return mapping.size >= 2 && (fields.has('name') || fields.has('seatCode') || fields.has('seatNumber'));
+  if (!trimmed) return false;
+  const table = parseDelimitedTable(trimmed);
+  if (table.length < 2) return false;
+  for (let r = 0; r < Math.min(table.length, 6); r++) {
+    if (table[r].length < 3) continue;
+    const mapping = detectHeaderMapping(table[r]);
+    const fields = new Set(mapping.values());
+    if (mapping.size >= 2 && (fields.has('name') || fields.has('seatCode') || fields.has('seatNumber'))) {
+      return true;
+    }
+  }
+  return false;
 }
 
 export function buildSampleSeatingCsv(): string {

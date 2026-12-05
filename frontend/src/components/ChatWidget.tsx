@@ -67,10 +67,16 @@ interface SeatImportSummary {
   vacatedCount: number;
   skippedCount: number;
   occupiedTotal: number;
+  totalSeats: number;
   maleCount: number;
   femaleCount: number;
   acOccupied: number;
+  acTotal: number;
   nonAcOccupied: number;
+  nonAcTotal: number;
+  addedChairsCount: number;
+  acAddedCount: number;
+  nonAcAddedCount: number;
   detectedColumns: string[];
   replaceAll: boolean;
   parsedRows: ParsedSeatRow[];
@@ -248,7 +254,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
         {
           id: 'bot-undo-' + Date.now(),
           sender: 'bot',
-          text: '↩️ Undid last seating change and restored previous 100-seat state!',
+          text: `↩️ Undid last seating change and restored previous ${restored.length}-seat state!`,
           timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
         }
       ]);
@@ -303,6 +309,8 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
     sheetName?: string
   ): SeatImportSummary => {
     const occupied = result.seats.filter((s) => s.status === 'OCCUPIED');
+    const acSeats = result.seats.filter((s) => s.zone === 'AC');
+    const nonAcSeats = result.seats.filter((s) => s.zone === 'NON_AC');
     return {
       sourceName,
       sheetName,
@@ -311,10 +319,16 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
       vacatedCount: result.vacatedCount,
       skippedCount: result.skippedCount,
       occupiedTotal: occupied.length,
+      totalSeats: result.seats.length,
       maleCount: occupied.filter((s) => s.occupant?.gender === 'male').length,
       femaleCount: occupied.filter((s) => s.occupant?.gender === 'female').length,
       acOccupied: occupied.filter((s) => s.zone === 'AC').length,
+      acTotal: acSeats.length,
       nonAcOccupied: occupied.filter((s) => s.zone === 'NON_AC').length,
+      nonAcTotal: nonAcSeats.length,
+      addedChairsCount: result.addedChairsCount || 0,
+      acAddedCount: result.acAddedCount || 0,
+      nonAcAddedCount: result.nonAcAddedCount || 0,
       detectedColumns,
       replaceAll,
       parsedRows,
@@ -326,11 +340,15 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
     const warningLine = summary.errors.length > 0
       ? `\n• Notes: ${summary.errors.slice(0, 3).join('; ')}${summary.errors.length > 3 ? ` (+${summary.errors.length - 3} more)` : ''}`
       : '';
+    const addedLine = summary.addedChairsCount > 0
+      ? `\n• Chairs Auto-Added: +${summary.addedChairsCount} new chairs (${summary.acAddedCount > 0 ? `+${summary.acAddedCount} AC` : ''}${summary.acAddedCount > 0 && summary.nonAcAddedCount > 0 ? ', ' : ''}${summary.nonAcAddedCount > 0 ? `+${summary.nonAcAddedCount} Non-AC` : ''})`
+      : '';
     const reply =
       `📊 Seating arrangement updated from **${summary.sourceName}** (${modeLabel})!\n` +
       `• Assigned / Updated: ${summary.updatedCount} seats` +
       (summary.vacatedCount > 0 ? ` • Vacated: ${summary.vacatedCount}` : '') +
-      `\n• Hall Occupancy: ${summary.occupiedTotal}/100 (AC ${summary.acOccupied}/55, Non-AC ${summary.nonAcOccupied}/45)\n` +
+      addedLine +
+      `\n• Hall Occupancy: ${summary.occupiedTotal}/${summary.totalSeats} (AC ${summary.acOccupied}/${summary.acTotal}, Non-AC ${summary.nonAcOccupied}/${summary.nonAcTotal})\n` +
       `• Chairs Color-Coded: ${summary.maleCount} Male (Light Blue) • ${summary.femaleCount} Female (Light Purple)` +
       warningLine;
 
@@ -647,7 +665,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
           </div>
           <p className="text-sm font-bold text-emerald-950">Drop Student Excel / CSV Sheet Here</p>
           <p className="text-xs text-emerald-700 mt-1">
-            Auto-updates all 100 AC &amp; Non-AC seats with student details &amp; chair colors
+            Auto-updates AC &amp; Non-AC seats and expands chairs automatically if needed
           </p>
         </div>
       )}
@@ -692,7 +710,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
             onClick={() => fileInputRef.current?.click()}
             disabled={isLoading}
             className="px-2.5 sm:px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
-            title="Upload Student Excel (.xlsx / .csv) to update 100-seat hall"
+            title="Upload Student Excel (.xlsx / .csv) to update seating"
           >
             <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
             <span className="hidden sm:inline">Upload Excel</span>
@@ -953,7 +971,8 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
                               Seating Synced &bull; {m.seatImportSummary.updatedCount} Updated
                             </div>
                             <div className="text-[10px] text-emerald-700">
-                              {m.seatImportSummary.occupiedTotal}/100 Occupied &bull; AC {m.seatImportSummary.acOccupied}/55 &bull; Non-AC {m.seatImportSummary.nonAcOccupied}/45
+                              {m.seatImportSummary.occupiedTotal}/{m.seatImportSummary.totalSeats || 100} Occupied &bull; AC {m.seatImportSummary.acOccupied}/{m.seatImportSummary.acTotal || 55} &bull; Non-AC {m.seatImportSummary.nonAcOccupied}/{m.seatImportSummary.nonAcTotal || 45}
+                              {m.seatImportSummary.addedChairsCount > 0 ? ` • +${m.seatImportSummary.addedChairsCount} Chairs Added` : ''}
                             </div>
                           </div>
                         </div>
@@ -1113,7 +1132,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
               ? 'bg-amber-50 text-amber-800 border-amber-300'
               : 'bg-emerald-50 text-emerald-800 border-emerald-200'
           }`}
-          title="Toggle whether Excel upload merges matching rows or replaces all 100 seats"
+          title="Toggle whether Excel upload merges matching rows or replaces all seats"
         >
           {replaceAllOnImport ? 'Mode: Full Hall Sync' : 'Mode: Merge / Update'}
         </button>

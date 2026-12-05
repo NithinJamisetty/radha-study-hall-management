@@ -3,7 +3,7 @@ import { api } from './api.ts';
 export type Gender = 'male' | 'female';
 export type ShiftType = 'Full Day' | 'Morning' | 'Afternoon' | 'Evening';
 export type ZoneType = 'AC' | 'NON_AC';
-export type HallName = 'AC Zone (55 Seats)' | 'Non-AC Zone (45 Seats)';
+export type HallName = string;
 
 export interface SeatOccupant {
   name: string;
@@ -80,7 +80,7 @@ export function getSeatExpiryStatus(occupant?: SeatOccupant): 'OVERDUE' | 'EXPIR
 }
 
 export function setStandaloneSeatCacheFromCloud(seats: SeatRecord[]) {
-  if (Array.isArray(seats) && seats.length === 100) {
+  if (Array.isArray(seats) && seats.length > 0) {
     cloudSeatsHydrated = true;
     standaloneSeatCache = seats;
     if (typeof localStorage !== 'undefined') {
@@ -99,13 +99,13 @@ function saveUndoSnapshotLocal(prevSeats: SeatRecord[]) {
 }
 
 function loadStandaloneSeats(): SeatRecord[] {
-  if (standaloneSeatCache) return standaloneSeatCache;
+  if (standaloneSeatCache && standaloneSeatCache.length > 0) return standaloneSeatCache;
   if (typeof localStorage !== 'undefined') {
     try {
       const raw = localStorage.getItem(STANDALONE_SEATS_KEY);
       if (raw) {
         const parsed = JSON.parse(raw);
-        if (Array.isArray(parsed) && parsed.length === 100) {
+        if (Array.isArray(parsed) && parsed.length > 0) {
           standaloneSeatCache = parsed as SeatRecord[];
           return standaloneSeatCache;
         }
@@ -118,8 +118,8 @@ function loadStandaloneSeats(): SeatRecord[] {
   return standaloneSeatCache;
 }
 
-function saveStandaloneSeats(seats: SeatRecord[], saveUndo = true) {
-  if (saveUndo && standaloneSeatCache && standaloneSeatCache.length === 100) {
+async function saveStandaloneSeats(seats: SeatRecord[], saveUndo = true) {
+  if (saveUndo && standaloneSeatCache && standaloneSeatCache.length > 0) {
     saveUndoSnapshotLocal(standaloneSeatCache);
   }
   standaloneSeatCache = seats;
@@ -131,7 +131,7 @@ function saveStandaloneSeats(seats: SeatRecord[], saveUndo = true) {
     }
   }
   if (api.isCloudDbActive()) {
-    void api.cloudSaveSeats(seats, saveUndo);
+    await api.cloudSaveSeats(seats, saveUndo);
   }
 }
 
@@ -237,7 +237,7 @@ export async function fetchSeats(): Promise<SeatRecord[]> {
       if (!cloudSeatsHydrated && api.isAuthServerAvailable()) {
         const cloudState = await api.cloudGetState();
         cloudSeatsHydrated = true;
-        if (cloudState?.ok && Array.isArray(cloudState.seats) && cloudState.seats.length === 100) {
+        if (cloudState?.ok && Array.isArray(cloudState.seats) && cloudState.seats.length > 0) {
           setStandaloneSeatCacheFromCloud(cloudState.seats as SeatRecord[]);
           return [...(cloudState.seats as SeatRecord[])];
         }
@@ -283,7 +283,7 @@ export async function assignSeat(
         }
       : s
   );
-  saveStandaloneSeats(next);
+  await saveStandaloneSeats(next);
   return [...next];
 }
 
@@ -299,7 +299,7 @@ export async function vacateSeat(seatNumber: number): Promise<SeatRecord[]> {
       ? { ...s, status: 'EMPTY' as const, occupant: undefined, secondaryOccupant: undefined }
       : s
   );
-  saveStandaloneSeats(next);
+  await saveStandaloneSeats(next);
   return [...next];
 }
 
@@ -311,7 +311,7 @@ export async function resetSeatsToDefault(): Promise<SeatRecord[]> {
   const current = loadStandaloneSeats();
   saveUndoSnapshotLocal(current);
   const fresh = generateStandaloneFallbackSeats();
-  saveStandaloneSeats(fresh);
+  await saveStandaloneSeats(fresh);
   return [...fresh];
 }
 
@@ -322,7 +322,7 @@ export async function undoLastSeatChange(): Promise<SeatRecord[]> {
   }
   if (api.isCloudDbActive()) {
     const cloudUndo = await api.cloudUndoSeats();
-    if (cloudUndo?.ok && Array.isArray(cloudUndo.seats) && cloudUndo.seats.length === 100) {
+    if (cloudUndo?.ok && Array.isArray(cloudUndo.seats) && cloudUndo.seats.length > 0) {
       const restored = cloudUndo.seats as SeatRecord[];
       standaloneSeatCache = restored;
       if (typeof localStorage !== 'undefined') {
@@ -335,10 +335,10 @@ export async function undoLastSeatChange(): Promise<SeatRecord[]> {
     const raw = localStorage.getItem(STANDALONE_UNDO_KEY);
     if (raw) {
       const parsed = JSON.parse(raw);
-      if (Array.isArray(parsed) && parsed.length === 100) {
+      if (Array.isArray(parsed) && parsed.length > 0) {
         const current = loadStandaloneSeats();
         saveUndoSnapshotLocal(current);
-        saveStandaloneSeats(parsed as SeatRecord[], false);
+        await saveStandaloneSeats(parsed as SeatRecord[], false);
         return [...(parsed as SeatRecord[])];
       }
     }
@@ -370,11 +370,124 @@ export interface BulkSeatImportResult {
   updatedCount: number;
   vacatedCount: number;
   skippedCount: number;
+  addedChairsCount?: number;
+  acAddedCount?: number;
+  nonAcAddedCount?: number;
   errors: string[];
 }
 
+const AC_ROW_LABELS = ['A', 'B', 'C', 'D', 'E', 'F', 'G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S', 'T'];
+const NON_AC_ROW_LABELS = ['G', 'H', 'J', 'K', 'L', 'M', 'N', 'P', 'Q', 'R', 'S', 'T', 'U', 'V', 'W', 'X', 'Y', 'Z'];
+
+function parseZoneCodeIndex(seat: SeatRecord): number {
+  const m = /(\d+)$/.exec(seat.seatCode);
+  return m ? Number.parseInt(m[1], 10) : seat.seatNumber;
+}
+
+function appendZoneChairsInMemory(seats: SeatRecord[], zone: ZoneType, count: number): SeatRecord[] {
+  if (count <= 0) return seats;
+  const isAc = zone === 'AC';
+  const existingZoneCount = seats.filter((s) => s.zone === zone).length;
+  const nextZoneTotal = existingZoneCount + count;
+  const hallLabel = isAc ? `AC Zone (${nextZoneTotal} Seats)` : `Non-AC Zone (${nextZoneTotal} Seats)`;
+  let maxSeatNum = seats.reduce((max, s) => Math.max(max, s.seatNumber), 0);
+
+  const updated = seats.map((s) => (s.zone === zone ? { ...s, hall: hallLabel } : s));
+  const rowLabels = isAc ? AC_ROW_LABELS : NON_AC_ROW_LABELS;
+
+  for (let i = 0; i < count; i++) {
+    const idx = existingZoneCount + i;
+    const seatNumber = ++maxSeatNum;
+    const rowIdx = Math.floor(idx / 10);
+    const rowLabel = rowLabels[rowIdx] || `${isAc ? 'AR' : 'NR'}${rowIdx + 1}`;
+    const colIndex = (idx % 10) + 1;
+    const seatCode = `${isAc ? 'AC' : 'NA'}-${String(idx + 1).padStart(2, '0')}`;
+
+    updated.push({
+      seatNumber,
+      seatCode,
+      zone,
+      hall: hallLabel,
+      rowLabel,
+      colIndex,
+      isAcZone: isAc,
+      hasPowerSocket: isAc || colIndex <= 3 || colIndex >= 8,
+      status: 'EMPTY'
+    });
+  }
+
+  updated.sort((a, b) => {
+    if (a.zone !== b.zone) return a.zone === 'AC' ? -1 : 1;
+    return parseZoneCodeIndex(a) - parseZoneCodeIndex(b);
+  });
+  return updated;
+}
+
+export async function addChairs(
+  zone: ZoneType | 'BOTH',
+  count: number
+): Promise<{ seats: SeatRecord[]; addedAc: number; addedNonAc: number }> {
+  const safeCount = Math.max(1, Math.min(200, Math.floor(count)));
+  purgeLegacyLocalSeatData();
+  if (api.isBackendAvailable()) {
+    return api.addChairsOnServer(zone, safeCount);
+  }
+
+  const current = loadStandaloneSeats();
+  saveUndoSnapshotLocal(current);
+
+  let next: SeatRecord[] = current.map((s) => ({ ...s, occupant: s.occupant ? { ...s.occupant } : undefined }));
+  let addedAc = 0;
+  let addedNonAc = 0;
+
+  if (zone === 'BOTH') {
+    addedAc = Math.ceil(safeCount / 2);
+    addedNonAc = Math.floor(safeCount / 2);
+    if (addedAc > 0) next = appendZoneChairsInMemory(next, 'AC', addedAc);
+    if (addedNonAc > 0) next = appendZoneChairsInMemory(next, 'NON_AC', addedNonAc);
+  } else if (zone === 'AC') {
+    addedAc = safeCount;
+    next = appendZoneChairsInMemory(next, 'AC', addedAc);
+  } else {
+    addedNonAc = safeCount;
+    next = appendZoneChairsInMemory(next, 'NON_AC', addedNonAc);
+  }
+
+  await saveStandaloneSeats(next);
+  return { seats: [...next], addedAc, addedNonAc };
+}
+
 function normalizeSeatCodeKey(code: string): string {
-  return code.toUpperCase().replace(/[\s_-]+/g, '');
+  const upper = code.toUpperCase().replace(/[\s_-]+/g, '');
+  const m = /^(AC|NONAC|NA)0*(\d+)$/.exec(upper);
+  if (m) {
+    const prefix = m[1] === 'AC' ? 'AC' : 'NA';
+    const num = Number.parseInt(m[2], 10);
+    return `${prefix}${String(num).padStart(2, '0')}`;
+  }
+  return upper;
+}
+
+function parseRequestedZoneAndIndex(row: BulkImportSeatRow): { zone: ZoneType; index: number } | null {
+  const combined = (row.seatCode || (row.seatNumber !== undefined ? String(row.seatNumber) : '')).trim();
+  if (!combined) return null;
+  const upper = combined.toUpperCase().replace(/[\s_-]+/g, '');
+
+  if (upper.startsWith('AC')) {
+    const n = Number.parseInt(upper.slice(2).replace(/\D/g, ''), 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 500) return { zone: 'AC', index: n };
+  }
+  if (upper.startsWith('NONAC') || upper.startsWith('NA')) {
+    const n = Number.parseInt(upper.replace(/^(NONAC|NA)/, '').replace(/\D/g, ''), 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 500) return { zone: 'NON_AC', index: n };
+  }
+  if (/^\d+$/.test(combined.replace(/\.0+$/, ''))) {
+    const n = Number.parseInt(combined.replace(/\.0+$/, ''), 10);
+    if (Number.isFinite(n) && n >= 1 && n <= 500) {
+      if (row.zone) return { zone: row.zone, index: n };
+    }
+  }
+  return null;
 }
 
 function resolveStandaloneSeatIndex(
@@ -382,28 +495,21 @@ function resolveStandaloneSeatIndex(
   seats: SeatRecord[],
   byCode: Map<string, number>
 ): number {
-  const combined = (row.seatCode || (row.seatNumber ? String(row.seatNumber) : '')).trim();
+  const combined = (row.seatCode || (row.seatNumber !== undefined ? String(row.seatNumber) : '')).trim();
   if (!combined) return -1;
 
   const key = normalizeSeatCodeKey(combined);
   if (byCode.has(key)) return byCode.get(key)!;
 
-  if (key.startsWith('AC')) {
-    const digits = Number.parseInt(key.slice(2).replace(/\D/g, ''), 10);
-    if (digits >= 1 && digits <= 55) return digits - 1;
-  }
-  if (key.startsWith('NONAC') || key.startsWith('NA')) {
-    const digits = Number.parseInt(key.replace(/^(NONAC|NA)/, '').replace(/\D/g, ''), 10);
-    if (digits >= 1 && digits <= 45) return 55 + digits - 1;
+  const zoneIdx = parseRequestedZoneAndIndex(row);
+  if (zoneIdx) {
+    const zoneKey = `${zoneIdx.zone === 'AC' ? 'AC' : 'NA'}${String(zoneIdx.index).padStart(2, '0')}`;
+    if (byCode.has(zoneKey)) return byCode.get(zoneKey)!;
   }
 
-  const num = Number.parseInt(combined.replace(/\D/g, ''), 10);
-  if (Number.isFinite(num)) {
-    if (row.zone === 'NON_AC' && num >= 1 && num <= 45) {
-      return 55 + num - 1;
-    }
-    const idx = seats.findIndex((s) => s.seatNumber === num);
-    return idx;
+  const num = Number.parseInt(combined.replace(/\.0+$/, '').replace(/\D/g, ''), 10);
+  if (Number.isFinite(num) && !row.zone) {
+    return seats.findIndex((s) => s.seatNumber === num);
   }
   return -1;
 }
@@ -451,8 +557,12 @@ export async function bulkImportSeats(
       : { ...s, occupant: s.occupant ? { ...s.occupant } : undefined }
   );
 
-  const byCode = new Map<string, number>();
-  working.forEach((s, idx) => byCode.set(normalizeSeatCodeKey(s.seatCode), idx));
+  const rebuildCodeIndex = (list: SeatRecord[]) => {
+    const map = new Map<string, number>();
+    list.forEach((s, idx) => map.set(normalizeSeatCodeKey(s.seatCode), idx));
+    return map;
+  };
+  let byCode = rebuildCodeIndex(working);
 
   const touched = new Set<number>();
   const autoAssign: BulkImportSeatRow[] = [];
@@ -460,11 +570,28 @@ export async function bulkImportSeats(
   let updatedCount = 0;
   let explicitVacatedCount = 0;
   let skippedCount = 0;
+  let acAddedCount = 0;
+  let nonAcAddedCount = 0;
 
   rows.forEach((row, i) => {
-    const idx = resolveStandaloneSeatIndex(row, working, byCode);
+    let idx = resolveStandaloneSeatIndex(row, working, byCode);
     const hasRef = Boolean(row.seatCode?.trim() || row.seatNumber !== undefined);
     const isVacate = Boolean(row.vacate || row.status === 'EMPTY');
+
+    if (idx < 0 && hasRef && !isVacate) {
+      const req = parseRequestedZoneAndIndex(row);
+      if (req) {
+        const curZoneCount = working.filter((s) => s.zone === req.zone).length;
+        if (req.index > curZoneCount) {
+          const toAdd = req.index - curZoneCount;
+          working = appendZoneChairsInMemory(working, req.zone, toAdd);
+          byCode = rebuildCodeIndex(working);
+          if (req.zone === 'AC') acAddedCount += toAdd;
+          else nonAcAddedCount += toAdd;
+          idx = resolveStandaloneSeatIndex(row, working, byCode);
+        }
+      }
+    }
 
     if (idx >= 0) {
       const targetSeat = working[idx];
@@ -487,9 +614,19 @@ export async function bulkImportSeats(
   });
 
   for (const row of autoAssign) {
-    const availableIdx = working.findIndex(
+    let availableIdx = working.findIndex(
       (s) => !touched.has(s.seatNumber) && s.status === 'EMPTY' && (!row.zone || s.zone === row.zone)
     );
+    if (availableIdx < 0) {
+      const expandZone: ZoneType = row.zone || 'NON_AC';
+      working = appendZoneChairsInMemory(working, expandZone, 1);
+      byCode = rebuildCodeIndex(working);
+      if (expandZone === 'AC') acAddedCount += 1;
+      else nonAcAddedCount += 1;
+      availableIdx = working.findIndex(
+        (s) => !touched.has(s.seatNumber) && s.status === 'EMPTY' && s.zone === expandZone
+      );
+    }
     if (availableIdx < 0) {
       skippedCount++;
       errors.push(`No empty seat left${row.zone ? ` in ${row.zone} zone` : ''} for ${row.name ?? 'student'}`);
@@ -506,12 +643,16 @@ export async function bulkImportSeats(
     vacatedCount = working.filter((s) => initialOccupied.has(s.seatNumber) && s.status === 'EMPTY').length;
   }
 
-  saveStandaloneSeats(working);
+  await saveStandaloneSeats(working);
+  const addedChairsCount = acAddedCount + nonAcAddedCount;
   return {
     seats: [...working],
     updatedCount,
     vacatedCount,
     skippedCount,
+    addedChairsCount,
+    acAddedCount,
+    nonAcAddedCount,
     errors
   };
 }
@@ -539,9 +680,12 @@ export function getSeatSummary(seats: SeatRecord[]): SeatSummary {
   const expiringSoonCount = occupiedSeats.filter((s) => getSeatExpiryStatus(s.occupant) === 'EXPIRING_SOON').length;
   const dualShiftCount = occupiedSeats.filter((s) => Boolean(s.secondaryOccupant?.name)).length;
 
+  const acTotal = seats.filter((s) => s.zone === 'AC').length;
+  const nonAcTotal = seats.filter((s) => s.zone === 'NON_AC').length;
+
   const zones: Array<{ zone: ZoneType; hall: HallName }> = [
-    { zone: 'AC', hall: 'AC Zone (55 Seats)' },
-    { zone: 'NON_AC', hall: 'Non-AC Zone (45 Seats)' }
+    { zone: 'AC', hall: `AC Zone (${acTotal} Seats)` },
+    { zone: 'NON_AC', hall: `Non-AC Zone (${nonAcTotal} Seats)` }
   ];
 
   const halls: ZoneBreakdown[] = zones.map(({ zone, hall }) => {

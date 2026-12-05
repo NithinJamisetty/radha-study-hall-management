@@ -43,6 +43,18 @@ public class SeatManagementService {
             "UPSC CSE", "SSC CGL", "NEET PG", "CA Final", "GATE CS", "Bank PO", "State PSC", "CAT / MBA", "JEE Adv", "CLAT"
     };
 
+    private static final String[] AC_ROW_LABELS = {
+            "A", "B", "C", "D", "E", "F", "G", "H", "J", "K", "L", "M", "N", "P", "Q", "R", "S", "T"
+    };
+    private static final String[] NON_AC_ROW_LABELS = {
+            "G", "H", "J", "K", "L", "M", "N", "P", "Q", "R", "S", "T", "U", "V", "W", "X", "Y", "Z"
+    };
+    private static final Set<String> MONTH_HEADERS = Set.of(
+            "january", "february", "march", "april", "may", "june",
+            "july", "august", "september", "october", "november", "december",
+            "jan", "feb", "mar", "apr", "jun", "jul", "aug", "sep", "sept", "oct", "nov", "dec"
+    );
+
     private static final String[] SHIFTS = {"Full Day", "Morning", "Afternoon", "Evening"};
 
     private static final Set<Integer> EMPTY_SEATS = Set.of(
@@ -177,6 +189,8 @@ public class SeatManagementService {
         int updatedCount = 0;
         int explicitVacatedCount = 0;
         int skippedCount = 0;
+        int acAddedCount = 0;
+        int nonAcAddedCount = 0;
 
         if (rows != null) {
             for (int i = 0; i < rows.size(); i++) {
@@ -184,6 +198,23 @@ public class SeatManagementService {
                 if (row == null) continue;
 
                 SeatEntity target = resolveTargetSeat(row, byNumber, byCode);
+                if (target == null && hasSeatReference(row) && !isVacateRow(row)) {
+                    int[] req = parseRequestedZoneAndIndex(row);
+                    if (req != null) {
+                        String reqZone = req[0] == 0 ? "AC" : "NON_AC";
+                        int reqIndex = req[1];
+                        int curZoneCount = (int) allSeats.stream().filter(s -> reqZone.equals(s.getZone())).count();
+                        if (reqIndex > curZoneCount) {
+                            int toAdd = reqIndex - curZoneCount;
+                            appendZoneChairs(allSeats, reqZone, toAdd);
+                            rebuildSeatIndexes(allSeats, byNumber, byCode);
+                            if ("AC".equals(reqZone)) acAddedCount += toAdd;
+                            else nonAcAddedCount += toAdd;
+                            target = resolveTargetSeat(row, byNumber, byCode);
+                        }
+                    }
+                }
+
                 if (target != null) {
                     touchedSeats.add(target.getSeatNumber());
                     if (isVacateRow(row)) {
@@ -207,6 +238,14 @@ public class SeatManagementService {
         for (Map<String, Object> row : autoAssignRows) {
             String zone = normalizeZone(str(row.get("zone"), str(row.get("hall"), "")));
             SeatEntity available = findNextAvailableSeat(allSeats, touchedSeats, zone);
+            if (available == null) {
+                String expandZone = zone.isEmpty() ? "NON_AC" : zone;
+                List<SeatEntity> added = appendZoneChairs(allSeats, expandZone, 1);
+                rebuildSeatIndexes(allSeats, byNumber, byCode);
+                if ("AC".equals(expandZone)) acAddedCount += 1;
+                else nonAcAddedCount += 1;
+                available = added.get(0);
+            }
             if (available == null) {
                 skippedCount++;
                 errors.add("No empty seat left" + (!zone.isEmpty() ? " in " + zone + " zone" : "") + " for " + str(row.get("name"), "student"));
@@ -237,8 +276,92 @@ public class SeatManagementService {
         result.put("updatedCount", updatedCount);
         result.put("vacatedCount", vacatedCount);
         result.put("skippedCount", skippedCount);
+        result.put("addedChairsCount", acAddedCount + nonAcAddedCount);
+        result.put("acAddedCount", acAddedCount);
+        result.put("nonAcAddedCount", nonAcAddedCount);
         result.put("errors", errors);
         return result;
+    }
+
+    @Transactional
+    public synchronized Map<String, Object> addChairs(String rawZone, int rawCount) {
+        captureUndoSnapshot();
+        int count = Math.max(1, Math.min(200, rawCount));
+        String zone = rawZone == null ? "BOTH" : rawZone.trim().toUpperCase(Locale.ROOT);
+        List<SeatEntity> allSeats = getAllSeats();
+        int addedAc = 0;
+        int addedNonAc = 0;
+
+        if ("BOTH".equals(zone)) {
+            addedAc = (int) Math.ceil(count / 2.0);
+            addedNonAc = count / 2;
+            if (addedAc > 0) appendZoneChairs(allSeats, "AC", addedAc);
+            if (addedNonAc > 0) appendZoneChairs(allSeats, "NON_AC", addedNonAc);
+        } else if ("AC".equals(zone)) {
+            addedAc = count;
+            appendZoneChairs(allSeats, "AC", addedAc);
+        } else {
+            addedNonAc = count;
+            appendZoneChairs(allSeats, "NON_AC", addedNonAc);
+        }
+
+        seatRepository.saveAll(allSeats);
+        List<Map<String, Object>> dtos = seatRepository.findAllByOrderBySeatNumberAsc().stream()
+                .map(this::toDto)
+                .toList();
+        Map<String, Object> res = new LinkedHashMap<>();
+        res.put("seats", dtos);
+        res.put("addedAc", addedAc);
+        res.put("addedNonAc", addedNonAc);
+        return res;
+    }
+
+    private List<SeatEntity> appendZoneChairs(List<SeatEntity> allSeats, String zone, int count) {
+        boolean isAc = "AC".equals(zone);
+        int existingZoneCount = (int) allSeats.stream().filter(s -> zone.equals(s.getZone())).count();
+        int nextTotal = existingZoneCount + count;
+        String hallLabel = isAc ? "AC Zone (" + nextTotal + " Seats)" : "Non-AC Zone (" + nextTotal + " Seats)";
+        int maxSeatNum = allSeats.stream().mapToInt(SeatEntity::getSeatNumber).max().orElse(0);
+
+        for (SeatEntity s : allSeats) {
+            if (zone.equals(s.getZone())) {
+                s.setHall(hallLabel);
+            }
+        }
+
+        String[] rowLabels = isAc ? AC_ROW_LABELS : NON_AC_ROW_LABELS;
+        List<SeatEntity> created = new ArrayList<>(count);
+        for (int i = 0; i < count; i++) {
+            int idx = existingZoneCount + i;
+            int seatNum = ++maxSeatNum;
+            int rowIdx = idx / 10;
+            String rowLabel = rowIdx < rowLabels.length ? rowLabels[rowIdx] : (isAc ? "AR" : "NR") + (rowIdx + 1);
+            int colIndex = (idx % 10) + 1;
+            String seatCode = String.format("%s-%02d", isAc ? "AC" : "NA", idx + 1);
+
+            SeatEntity s = new SeatEntity();
+            s.setSeatNumber(seatNum);
+            s.setSeatCode(seatCode);
+            s.setZone(zone);
+            s.setHall(hallLabel);
+            s.setRowLabel(rowLabel);
+            s.setColIndex(colIndex);
+            s.setAcZone(isAc);
+            s.setHasPowerSocket(isAc || colIndex <= 3 || colIndex >= 8);
+            s.setStatus("EMPTY");
+            allSeats.add(s);
+            created.add(s);
+        }
+        return created;
+    }
+
+    private void rebuildSeatIndexes(List<SeatEntity> allSeats, Map<Integer, SeatEntity> byNumber, Map<String, SeatEntity> byCode) {
+        byNumber.clear();
+        byCode.clear();
+        for (SeatEntity s : allSeats) {
+            byNumber.put(s.getSeatNumber(), s);
+            byCode.put(normalizeCode(s.getSeatCode()), s);
+        }
     }
 
     private void applyOccupantToSeat(SeatEntity seat, Map<String, Object> occupant) {
@@ -326,51 +449,78 @@ public class SeatManagementService {
     }
 
     private List<Map<String, Object>> parseDelimitedRows(MultipartFile file) throws Exception {
-        List<List<String>> table = new ArrayList<>();
+        String content;
         try (BufferedReader reader = new BufferedReader(new InputStreamReader(file.getInputStream(), StandardCharsets.UTF_8))) {
+            StringBuilder sb = new StringBuilder();
             String line;
-            Character delimiter = null;
             while ((line = reader.readLine()) != null) {
-                if (line.isBlank()) continue;
-                if (line.startsWith("\uFEFF")) line = line.substring(1);
-                if (delimiter == null) {
-                    delimiter = line.contains("\t") ? '\t' : ',';
-                }
-                table.add(splitCsvLine(line, delimiter));
+                if (sb.length() > 0) sb.append('\n');
+                sb.append(line);
             }
+            content = sb.toString();
         }
-        return mapTableRows(table);
-    }
-
-    private List<String> splitCsvLine(String line, char delimiter) {
-        List<String> out = new ArrayList<>();
+        if (content.startsWith("\uFEFF")) content = content.substring(1);
+        char delimiter = detectDelimiter(content);
+        List<List<String>> table = new ArrayList<>();
+        List<String> row = new ArrayList<>();
         StringBuilder cur = new StringBuilder();
         boolean inQuotes = false;
-        for (int i = 0; i < line.length(); i++) {
-            char ch = line.charAt(i);
+
+        for (int i = 0; i < content.length(); i++) {
+            char ch = content.charAt(i);
             if (ch == '"') {
-                if (inQuotes && i + 1 < line.length() && line.charAt(i + 1) == '"') {
+                if (inQuotes && i + 1 < content.length() && content.charAt(i + 1) == '"') {
                     cur.append('"');
                     i++;
                 } else {
                     inQuotes = !inQuotes;
                 }
             } else if (ch == delimiter && !inQuotes) {
-                out.add(cur.toString().trim());
+                row.add(cur.toString().trim());
                 cur.setLength(0);
+            } else if ((ch == '\n' || ch == '\r') && !inQuotes) {
+                if (ch == '\r' && i + 1 < content.length() && content.charAt(i + 1) == '\n') i++;
+                row.add(cur.toString().trim());
+                if (row.stream().anyMatch(c -> !c.isEmpty())) table.add(row);
+                row = new ArrayList<>();
+                cur.setLength(0);
+            } else if ((ch == '\n' || ch == '\r') && inQuotes) {
+                if (ch == '\r' && i + 1 < content.length() && content.charAt(i + 1) == '\n') i++;
+                cur.append(' ');
             } else {
                 cur.append(ch);
             }
         }
-        out.add(cur.toString().trim());
-        return out;
+        row.add(cur.toString().trim());
+        if (row.stream().anyMatch(c -> !c.isEmpty())) table.add(row);
+        return mapTableRows(table);
+    }
+
+    private char detectDelimiter(String content) {
+        boolean inQuotes = false;
+        int tabs = 0, semis = 0, commas = 0;
+        for (int i = 0; i < content.length(); i++) {
+            char ch = content.charAt(i);
+            if (ch == '"') {
+                inQuotes = !inQuotes;
+            } else if (!inQuotes) {
+                if (ch == '\n' || ch == '\r') {
+                    if (tabs + semis + commas > 0) break;
+                } else if (ch == '\t') tabs++;
+                else if (ch == ';') semis++;
+                else if (ch == ',') commas++;
+            }
+        }
+        if (tabs > 0 && tabs >= commas) return '\t';
+        if (semis > 0 && commas == 0) return ';';
+        return ',';
     }
 
     private List<Map<String, Object>> mapTableRows(List<List<String>> table) {
         if (table.isEmpty()) return List.of();
         int headerIdx = 0;
         Map<Integer, String> colMap = Map.of();
-        for (int r = 0; r < Math.min(table.size(), 6); r++) {
+        for (int r = 0; r < Math.min(table.size(), 15); r++) {
             Map<Integer, String> candidate = detectHeaders(table.get(r));
             if (candidate.containsValue("name") || candidate.containsValue("seatCode") || candidate.containsValue("seatNumber")) {
                 headerIdx = r;
@@ -380,6 +530,13 @@ public class SeatManagementService {
         }
         if (colMap.isEmpty()) {
             colMap = detectHeaders(table.get(0));
+        }
+
+        List<Integer> monthFeeCols = new ArrayList<>();
+        List<String> headerRow = table.get(headerIdx);
+        for (int i = 0; i < headerRow.size(); i++) {
+            String norm = headerRow.get(i).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+            if (MONTH_HEADERS.contains(norm)) monthFeeCols.add(i);
         }
 
         List<Map<String, Object>> rows = new ArrayList<>();
@@ -397,6 +554,29 @@ public class SeatManagementService {
                     }
                 }
             }
+            if (!mapped.containsKey("monthlyFee") && !monthFeeCols.isEmpty()) {
+                for (int m = monthFeeCols.size() - 1; m >= 0; m--) {
+                    int idx = monthFeeCols.get(m);
+                    if (idx < cells.size()) {
+                        String val = cells.get(idx).replaceAll("[^0-9.]", "");
+                        if (!val.isEmpty()) {
+                            try {
+                                double d = Double.parseDouble(val);
+                                if (d > 0 && d <= 50000) {
+                                    mapped.put("monthlyFee", String.valueOf(Math.round(d)));
+                                    break;
+                                }
+                            } catch (NumberFormatException ignored) {}
+                        }
+                    }
+                }
+            }
+            String rawName = str(mapped.get("name"), "");
+            String normName = rawName.toLowerCase(Locale.ROOT).replaceAll("[^a-z]", "");
+            if ((MONTH_HEADERS.contains(normName) || Set.of("total", "subtotal", "grandtotal").contains(normName))
+                    && !hasSeatReference(mapped) && str(mapped.get("phone"), "").isEmpty()) {
+                continue;
+            }
             if (hasData) {
                 rows.add(mapped);
             }
@@ -406,26 +586,65 @@ public class SeatManagementService {
 
     private Map<Integer, String> detectHeaders(List<String> headers) {
         Map<Integer, String> map = new LinkedHashMap<>();
+        Set<String> used = new HashSet<>();
         for (int i = 0; i < headers.size(); i++) {
             String norm = headers.get(i).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
-            if (norm.isEmpty()) continue;
-            if (norm.contains("seatcode") || norm.equals("code") || norm.equals("chair")) map.put(i, "seatCode");
-            else if (norm.contains("seatno") || norm.contains("seatnum") || norm.equals("seat") || norm.equals("desk") || norm.equals("slot")) map.put(i, "seatNumber");
-            else if (norm.contains("zone") || norm.contains("hall") || norm.contains("acnonac") || norm.equals("ac")) map.put(i, "zone");
-            else if (norm.equals("name") || norm.contains("studentname") || norm.contains("fullname") || norm.contains("occupant")) map.put(i, "name");
-            else if (norm.contains("gender") || norm.equals("sex") || norm.equals("mf")) map.put(i, "gender");
-            else if (norm.contains("phone") || norm.contains("mobile") || norm.contains("contact") || norm.contains("whatsapp")) map.put(i, "phone");
-            else if (norm.contains("shift") || norm.contains("timing") || norm.contains("batch")) map.put(i, "shift");
-            else if (norm.contains("feestatus") || norm.contains("paymentstatus") || norm.equals("paid") || norm.equals("due")) map.put(i, "feeStatus");
-            else if (norm.equals("status") || norm.contains("seatstatus")) map.put(i, "status");
-            else if (norm.contains("fee") || norm.contains("amount") || norm.contains("rent") || norm.contains("charges")) map.put(i, "monthlyFee");
-            else if (norm.contains("locker")) map.put(i, "lockerNumber");
-            else if (norm.contains("admission") || norm.contains("joined") || norm.contains("startdate") || norm.contains("joining")) map.put(i, "admissionDate");
-            else if (norm.contains("valid") || norm.contains("expiry") || norm.contains("duedate") || norm.contains("renewal")) map.put(i, "validUntil");
-            else if (norm.contains("exam") || norm.contains("target") || norm.contains("course") || norm.contains("prep")) map.put(i, "examTarget");
-            else if (norm.contains("note") || norm.contains("remark") || norm.contains("comment")) map.put(i, "notes");
+            if (norm.isEmpty() || MONTH_HEADERS.contains(norm)) continue;
+            String field = null;
+            if (norm.contains("seatcode") || norm.equals("code") || norm.equals("chair")) field = "seatCode";
+            else if (norm.contains("seatno") || norm.contains("seatnum") || norm.contains("cabin") || norm.contains("chairno") || norm.contains("chairnum") || norm.equals("seat") || norm.equals("desk") || norm.equals("slot")) field = "seatNumber";
+            else if (norm.contains("zone") || norm.contains("hall") || norm.contains("acnonac") || norm.equals("ac")) field = "zone";
+            else if (norm.equals("name") || norm.contains("studentname") || norm.contains("fullname") || norm.contains("occupant") || norm.equals("student")) field = "name";
+            else if (norm.contains("gender") || norm.equals("sex") || norm.equals("mf")) field = "gender";
+            else if (norm.contains("phone") || norm.contains("mobile") || norm.contains("contact") || norm.contains("whatsapp")) field = "phone";
+            else if (norm.contains("shift") || norm.contains("timing") || norm.contains("batch")) field = "shift";
+            else if (norm.contains("feestatus") || norm.contains("paymentstatus") || norm.equals("paid") || norm.equals("due")) field = "feeStatus";
+            else if (norm.equals("status") || norm.contains("seatstatus")) field = "status";
+            else if (norm.contains("fee") || norm.contains("amount") || norm.contains("rent") || norm.contains("charges") || norm.contains("charge")) field = "monthlyFee";
+            else if (norm.contains("locker")) field = "lockerNumber";
+            else if (norm.contains("admission") || norm.contains("joined") || norm.contains("startdate") || norm.contains("joining")) field = "admissionDate";
+            else if (norm.contains("valid") || norm.contains("expiry") || norm.contains("duedate") || norm.contains("renewal")) field = "validUntil";
+            else if (norm.contains("exam") || norm.contains("target") || norm.contains("course") || norm.contains("prep")) field = "examTarget";
+            else if (norm.contains("note") || norm.contains("remark") || norm.contains("comment")) field = "notes";
+            if (field != null && !used.contains(field)) {
+                map.put(i, field);
+                used.add(field);
+            }
+        }
+        for (int i = 0; i < headers.size(); i++) {
+            if (map.containsKey(i)) continue;
+            String norm = headers.get(i).toLowerCase(Locale.ROOT).replaceAll("[^a-z0-9]", "");
+            if (!used.contains("admissionDate") && (norm.equals("datetime") || norm.equals("timestamp") || norm.equals("date"))) {
+                map.put(i, "admissionDate");
+                used.add("admissionDate");
+            } else if (!used.contains("examTarget") && (norm.contains("qualification") || norm.contains("degree") || norm.contains("education"))) {
+                map.put(i, "examTarget");
+                used.add("examTarget");
+            }
         }
         return map;
+    }
+
+    private int[] parseRequestedZoneAndIndex(Map<String, Object> row) {
+        String rawCode = str(row.get("seatCode"), "");
+        String rawNum = str(row.get("seatNumber"), "");
+        String zone = normalizeZone(str(row.get("zone"), ""));
+        String combined = !rawCode.isEmpty() ? rawCode : rawNum;
+        if (combined.isEmpty()) return null;
+        String upper = combined.toUpperCase(Locale.ROOT).replaceAll("[\\s_-]+", "");
+        if (upper.startsWith("AC")) {
+            Integer n = parsePositiveInt(upper.substring(2));
+            if (n != null && n >= 1 && n <= 500) return new int[]{0, n};
+        }
+        if (upper.startsWith("NONAC") || upper.startsWith("NA")) {
+            Integer n = parsePositiveInt(upper.replaceFirst("^(NONAC|NA)", ""));
+            if (n != null && n >= 1 && n <= 500) return new int[]{1, n};
+        }
+        Integer n = parsePositiveInt(combined);
+        if (n != null && n >= 1 && n <= 500 && !zone.isEmpty()) {
+            return new int[]{"AC".equals(zone) ? 0 : 1, n};
+        }
+        return null;
     }
 
     private SeatEntity resolveTargetSeat(Map<String, Object> row, Map<Integer, SeatEntity> byNumber, Map<String, SeatEntity> byCode) {
@@ -439,23 +658,15 @@ public class SeatManagementService {
         String upper = normalizeCode(combined);
         if (byCode.containsKey(upper)) return byCode.get(upper);
 
-        // Handle "AC1", "NA5", "NONAC-10"
-        if (upper.startsWith("AC")) {
-            Integer n = parsePositiveInt(upper.substring(2));
-            if (n != null && n >= 1 && n <= 55) return byNumber.get(n);
-        }
-        if (upper.startsWith("NA") || upper.startsWith("NONAC")) {
-            Integer n = parsePositiveInt(upper.replaceFirst("^(NONAC|NA)", ""));
-            if (n != null && n >= 1 && n <= 45) return byNumber.get(55 + n);
+        int[] req = parseRequestedZoneAndIndex(row);
+        if (req != null) {
+            String codeKey = (req[0] == 0 ? "AC" : "NA") + String.format("%02d", req[1]);
+            if (byCode.containsKey(codeKey)) return byCode.get(codeKey);
         }
 
-        Integer num = parsePositiveInt(combined);
-        if (num != null) {
-            if ("NON_AC".equals(zone) && num >= 1 && num <= 45) {
-                // If user provided zone=Non-AC and seatNumber=1..45 or 56..100:
-                return byNumber.get(55 + num);
-            }
-            return byNumber.get(num);
+        if (zone.isEmpty()) {
+            Integer num = parsePositiveInt(combined);
+            if (num != null) return byNumber.get(num);
         }
         return null;
     }
@@ -483,7 +694,15 @@ public class SeatManagementService {
     }
 
     private String normalizeCode(String code) {
-        return code.toUpperCase(Locale.ROOT).replaceAll("[\\s_]+", "").replace("-", "");
+        String upper = code.toUpperCase(Locale.ROOT).replaceAll("[\\s_]+", "").replace("-", "");
+        if (upper.matches("^(AC|NONAC|NA)\\d+$")) {
+            String prefix = upper.startsWith("AC") ? "AC" : "NA";
+            Integer n = parsePositiveInt(upper.replaceFirst("^(AC|NONAC|NA)", ""));
+            if (n != null && n > 0) {
+                return prefix + String.format("%02d", n);
+            }
+        }
+        return upper;
     }
 
     private Integer parsePositiveInt(String s) {
