@@ -1,8 +1,10 @@
 package com.studyhall.controller;
 
 import com.studyhall.service.SeatManagementService;
+import org.springframework.http.MediaType;
 import org.springframework.http.ResponseEntity;
 import org.springframework.web.bind.annotation.*;
+import org.springframework.web.multipart.MultipartFile;
 
 import java.util.List;
 import java.util.Map;
@@ -46,5 +48,43 @@ public class SeatController {
                 .map(seatService::toDto)
                 .toList();
         return ResponseEntity.ok(dtos);
+    }
+
+    @PostMapping("/undo")
+    public ResponseEntity<?> undoSeats() {
+        try {
+            List<Map<String, Object>> dtos = seatService.undoLastChange().stream()
+                    .map(seatService::toDto)
+                    .toList();
+            return ResponseEntity.ok(Map.of("seats", dtos));
+        } catch (IllegalStateException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        }
+    }
+
+    @PostMapping("/bulk-import")
+    @SuppressWarnings("unchecked")
+    public ResponseEntity<?> bulkImportSeats(@RequestBody Map<String, Object> body) {
+        Object rawRows = body.get("rows");
+        if (!(rawRows instanceof List<?> list)) {
+            return ResponseEntity.badRequest().body(Map.of("error", "Missing 'rows' list for bulk import."));
+        }
+        boolean replaceAll = Boolean.TRUE.equals(body.get("replaceAll"));
+        List<Map<String, Object>> rows = (List<Map<String, Object>>) list;
+        return ResponseEntity.ok(seatService.bulkImportSeats(rows, replaceAll));
+    }
+
+    @PostMapping(value = "/import-excel", consumes = MediaType.MULTIPART_FORM_DATA_VALUE)
+    public ResponseEntity<?> importExcelSeats(
+            @RequestParam("file") MultipartFile file,
+            @RequestParam(value = "replaceAll", defaultValue = "false") boolean replaceAll
+    ) {
+        try {
+            return ResponseEntity.ok(seatService.importExcelFile(file, replaceAll));
+        } catch (IllegalArgumentException e) {
+            return ResponseEntity.badRequest().body(Map.of("error", e.getMessage()));
+        } catch (Exception e) {
+            return ResponseEntity.internalServerError().body(Map.of("error", "Failed to read Excel file: " + e.getMessage()));
+        }
     }
 }

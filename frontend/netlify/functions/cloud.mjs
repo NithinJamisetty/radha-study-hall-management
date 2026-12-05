@@ -1,0 +1,110 @@
+import {
+  getStorageBackendName,
+  jsonRes,
+  readCloudDoc,
+  verifySessionFromRequest,
+  writeCloudDoc
+} from './lib/shared.mjs';
+
+export default async (req) => {
+  const method = req.method.toUpperCase();
+  if (method === 'OPTIONS') {
+    return new Response(null, { status: 204, headers: { allow: 'GET, PUT, POST, OPTIONS' } });
+  }
+
+  const user = verifySessionFromRequest(req);
+  if (!user) {
+    return jsonRes(401, { error: 'Authentication required for cloud database access.' });
+  }
+
+  const url = new URL(req.url);
+  const path = url.pathname;
+
+  try {
+    if (method === 'GET' && path.endsWith('/health')) {
+      return jsonRes(200, { ok: true, engine: getStorageBackendName(), user });
+    }
+
+    if (method === 'GET' && path.endsWith('/state')) {
+      const [seats, undoSnapshot, appState] = await Promise.all([
+        readCloudDoc('seats_v1', null),
+        readCloudDoc('seat_undo_snapshot_v1', null),
+        readCloudDoc('app_state_v1', {})
+      ]);
+      return jsonRes(200, {
+        ok: true,
+        engine: getStorageBackendName(),
+        seats,
+        canUndoSeat: Array.isArray(undoSnapshot) && undoSnapshot.length === 100,
+        appState: appState || {}
+      });
+    }
+
+    if (method === 'GET' && path.endsWith('/seats')) {
+      const [seats, undoSnapshot] = await Promise.all([
+        readCloudDoc('seats_v1', null),
+        readCloudDoc('seat_undo_snapshot_v1', null)
+      ]);
+      return jsonRes(200, {
+        ok: true,
+        engine: getStorageBackendName(),
+        seats,
+        canUndo: Array.isArray(undoSnapshot) && undoSnapshot.length === 100
+      });
+    }
+
+    if (method === 'PUT' && path.endsWith('/seats')) {
+      const body = await req.json();
+      if (!Array.isArray(body?.seats) || body.seats.length !== 100) {
+        return jsonRes(400, { error: 'Expected 100 seats array.' });
+      }
+      const prevSeats = await readCloudDoc('seats_v1', null);
+      if (Array.isArray(prevSeats) && prevSeats.length === 100 && body.saveUndo !== false) {
+        await writeCloudDoc('seat_undo_snapshot_v1', prevSeats);
+      }
+      await writeCloudDoc('seats_v1', body.seats);
+      return jsonRes(200, {
+        ok: true,
+        engine: getStorageBackendName(),
+        seats: body.seats,
+        canUndo: Array.isArray(prevSeats) && prevSeats.length === 100
+      });
+    }
+
+    if (method === 'POST' && path.endsWith('/seats/undo')) {
+      const undoSnapshot = await readCloudDoc('seat_undo_snapshot_v1', null);
+      if (!Array.isArray(undoSnapshot) || undoSnapshot.length !== 100) {
+        return jsonRes(404, { error: 'No previous seat state available to undo.' });
+      }
+      const currentSeats = await readCloudDoc('seats_v1', null);
+      await writeCloudDoc('seats_v1', undoSnapshot);
+      await writeCloudDoc('seat_undo_snapshot_v1', Array.isArray(currentSeats) ? currentSeats : null);
+      return jsonRes(200, {
+        ok: true,
+        engine: getStorageBackendName(),
+        seats: undoSnapshot
+      });
+    }
+
+    if (method === 'GET' && path.endsWith('/app-state')) {
+      const appState = await readCloudDoc('app_state_v1', {});
+      return jsonRes(200, { ok: true, engine: getStorageBackendName(), appState: appState || {} });
+    }
+
+    if (method === 'PUT' && path.endsWith('/app-state')) {
+      const body = await req.json();
+      const existing = (await readCloudDoc('app_state_v1', {})) || {};
+      const next = {
+        ...existing,
+        ...(body && typeof body === 'object' ? body : {}),
+        updatedAt: new Date().toISOString()
+      };
+      await writeCloudDoc('app_state_v1', next);
+      return jsonRes(200, { ok: true, engine: getStorageBackendName(), appState: next });
+    }
+
+    return jsonRes(404, { error: 'Cloud endpoint not found.' });
+  } catch (err) {
+    return jsonRes(500, { error: err?.message || 'Cloud database operation failed.' });
+  }
+};

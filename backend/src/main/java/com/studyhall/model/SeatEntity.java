@@ -40,6 +40,9 @@ public class SeatEntity {
     private String examTarget;
     private String notes;
 
+    @Column(columnDefinition = "TEXT")
+    private String secondaryOccupantJson;
+
     public SeatEntity() {}
 
     public Integer getSeatNumber() { return seatNumber; }
@@ -101,4 +104,7 @@ public class SeatEntity {
 
     public String getNotes() { return notes; }
     public void setNotes(String notes) { this.notes = notes; }
+
+    public String getSecondaryOccupantJson() { return secondaryOccupantJson; }
+    public void setSecondaryOccupantJson(String secondaryOccupantJson) { this.secondaryOccupantJson = secondaryOccupantJson; }
 }

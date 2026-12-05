@@ -5,23 +5,46 @@
 
 import { processMessageLocally } from './localAiEngine.ts';
 import { processJarvisMessage, getJarvisMemories } from './jarvisEngine.ts';
+import { fetchSeats, getSeatSummary } from './seatService.ts';
+import {
+  executeStructuredSeatToolAction,
+  PendingSeatAction,
+  StructuredSeatToolPayload,
+  tryHandleNaturalSeatCommand
+} from '../utils/seatCommandAgent.ts';
 import type { ChatResponse } from './api.ts';
 
-const SYSTEM_PROMPT = `You are Radha Jarvis, the intelligent executive AI copilot for Radha Study Hall.
-You communicate just like ChatGPT: articulate, friendly, concise, and helpful. You can answer general questions, give study hall guidance, draft notices, calculate revenues, and log daily operations.
+const SYSTEM_PROMPT = `You are Radha Jarvis, the personal executive AI agent for Radha Study Hall (just like ChatGPT / Gemini, with full live control over the app).
+You communicate warmly, concisely, and intelligently, and you take direct action in the app when asked.
 
 Radha Study Hall Profile:
-- Total Capacity: 100 seats (55 AC seats + 45 Non-AC seats)
+- Total Capacity: 100 seats (55 AC seats AC-01..AC-55 + 45 Non-AC seats NA-01..NA-45)
 - Daily Operational Shifts:
   * Morning Shift: 6:00 AM – 12:00 PM
   * Afternoon Shift: 12:00 PM – 5:00 PM
   * Evening Shift: 5:00 PM – 11:00 PM
 - Daily 8:00 PM WhatsApp Group Report is sent to administrators by 8:15 PM deadline.
 
-Operational Rules:
-1. When greeted (e.g., "hi", "hello", "hii", "hey"), respond warmly and ask how you can help with Radha Study Hall today.
-2. When asked for suggestions, notice drafts, rules, or calculations, provide a well-structured, clear, actionable response.
-3. If the user provides operational numbers (such as new admissions, fee collection amounts, shift attendance counts, or maintenance issues), acknowledge them clearly in your response and append a structured JSON block at the very end in this format:
+Operational Agent Tools:
+1. When greeted (e.g., "hi", "hello"), respond warmly and ask how you can help with Radha Study Hall today.
+2. For advice, drafts, rules, or calculations, provide clear actionable help.
+3. SEATING ACTIONS: If the admin asks to assign, update, rename, change fee/phone/shift, vacate, move, or swap any seat (or confirms a seat detail), execute it by appending:
+<SEAT_ACTION>
+{
+  "type": "UPDATE | ASSIGN | VACATE | MOVE | SWAP",
+  "seat": "AC-44",
+  "toSeat": null,
+  "name": "Student Name",
+  "gender": "male | female",
+  "phone": "+91 ...",
+  "shift": "Full Day | Morning | Afternoon | Evening",
+  "monthlyFee": 2200,
+  "feeStatus": "PAID | PENDING",
+  "examTarget": "UPSC CSE"
+}
+</SEAT_ACTION>
+Only include <SEAT_ACTION> when performing an actual seat change.
+4. DAILY STATS: If the user provides operational numbers (new admissions, fee collection amounts, shift attendance counts), also append:
 <EXTRACTED_DATA>
 {
   "newAdmissions": null,
@@ -35,17 +58,51 @@ Only include <EXTRACTED_DATA> when real numbers were mentioned.`;
 
 export async function fetchOpenAiModelResponse(
   userMessage: string,
-  history: Array<{ role: 'user' | 'assistant'; text: string }> = []
+  history: Array<{ role: 'user' | 'assistant'; text: string }> = [],
+  pendingSeatAction: PendingSeatAction | null = null
 ): Promise<ChatResponse> {
   const trimmed = userMessage.trim();
 
-  // Inject user-taught operational memories into context
+  // First try direct agentic seat action handling (live DB / standalone sync)
+  try {
+    const seatResult = await tryHandleNaturalSeatCommand(trimmed, pendingSeatAction);
+    if (seatResult.handled) {
+      return {
+        messageId: 'seat-agent-' + Date.now(),
+        reply: seatResult.reply,
+        intent: seatResult.seatActionCard ? 'SEAT_AGENT_ACTION' : 'SEAT_AGENT_QUERY',
+        isCorrection: false,
+        seatActionCard: seatResult.seatActionCard,
+        updatedSeats: seatResult.seats,
+        pendingSeatAction: seatResult.pendingSeatAction ?? null,
+        extracted: {},
+        timestamp: new Date().toISOString()
+      };
+    }
+  } catch (err) {
+    console.warn('Direct seat agent handling failed, continuing to AI model...', err);
+  }
+
+  // Inject live seating summary + user-taught operational memories into context
+  let liveSeatContext = '';
+  try {
+    const liveSeats = await fetchSeats();
+    const summary = getSeatSummary(liveSeats);
+    const emptySample = liveSeats.filter((s) => s.status === 'EMPTY').slice(0, 12).map((s) => s.seatCode).join(', ');
+    liveSeatContext =
+      `\n\nLive Hall Status right now: ${summary.occupied}/100 seats occupied (${summary.empty} empty). ` +
+      `Male: ${summary.maleCount}, Female: ${summary.femaleCount}, Pending Fees: ${summary.feePendingCount}. ` +
+      `Sample empty seats: ${emptySample || 'None'}.`;
+  } catch {
+    // non-fatal
+  }
+
   const memories = getJarvisMemories();
   const memoryContext = memories.length > 0 
     ? `\n\nLearned Study Hall Custom Rules:\n${memories.map(m => `- [${m.category.toUpperCase()}] ${m.title}: ${m.content}`).join('\n')}`
     : '';
 
-  const fullSystemPrompt = SYSTEM_PROMPT + memoryContext;
+  const fullSystemPrompt = SYSTEM_PROMPT + liveSeatContext + memoryContext;
 
   // Try 1: Direct Open AI Model Inference (POST JSON)
   try {
@@ -54,7 +111,7 @@ export async function fetchOpenAiModelResponse(
 
     const messages = [
       { role: 'system', content: fullSystemPrompt },
-      ...history.slice(-4).map(h => ({ role: h.role, content: h.text })),
+      ...history.slice(-12).map(h => ({ role: h.role, content: h.text })),
       { role: 'user', content: trimmed }
     ];
 
@@ -76,7 +133,7 @@ export async function fetchOpenAiModelResponse(
     if (res.ok) {
       const text = await res.text();
       if (text && text.trim().length > 0 && !text.includes('Free limit reached')) {
-        return handleModelOutput(trimmed, text);
+        return await handleModelOutput(trimmed, text);
       }
     }
   } catch (err) {
@@ -98,7 +155,7 @@ export async function fetchOpenAiModelResponse(
     if (res.ok) {
       const text = await res.text();
       if (text && text.trim().length > 0 && !text.includes('Free limit reached')) {
-        return handleModelOutput(trimmed, text);
+        return await handleModelOutput(trimmed, text);
       }
     }
   } catch (err) {
@@ -109,16 +166,34 @@ export async function fetchOpenAiModelResponse(
   return processJarvisMessage(trimmed);
 }
 
-function handleModelOutput(originalText: string, rawReply: string): ChatResponse {
+async function handleModelOutput(originalText: string, rawReply: string): Promise<ChatResponse> {
   let cleanedReply = rawReply;
   let extracted: ChatResponse['extracted'] = {};
+  let seatActionCard: ChatResponse['seatActionCard'];
+  let updatedSeats: ChatResponse['updatedSeats'];
+
+  // Check if AI model emitted a structured <SEAT_ACTION>
+  const seatMatch = cleanedReply.match(/<SEAT_ACTION>([\s\S]*?)<\/SEAT_ACTION>/);
+  if (seatMatch) {
+    try {
+      const payload = JSON.parse(seatMatch[1].trim()) as StructuredSeatToolPayload;
+      cleanedReply = cleanedReply.replace(/<SEAT_ACTION>[\s\S]*?<\/SEAT_ACTION>/, '').trim();
+      const res = await executeStructuredSeatToolAction(payload);
+      if (res.handled) {
+        seatActionCard = res.seatActionCard;
+        updatedSeats = res.seats;
+      }
+    } catch (e) {
+      console.warn('Error executing model <SEAT_ACTION>:', e);
+    }
+  }
 
   // Check if model emitted operational data block
-  const match = rawReply.match(/<EXTRACTED_DATA>([\s\S]*?)<\/EXTRACTED_DATA>/);
+  const match = cleanedReply.match(/<EXTRACTED_DATA>([\s\S]*?)<\/EXTRACTED_DATA>/);
   if (match) {
     try {
       extracted = JSON.parse(match[1].trim());
-      cleanedReply = rawReply.replace(/<EXTRACTED_DATA>[\s\S]*?<\/EXTRACTED_DATA>/, '').trim();
+      cleanedReply = cleanedReply.replace(/<EXTRACTED_DATA>[\s\S]*?<\/EXTRACTED_DATA>/, '').trim();
       processMessageLocally(originalText);
     } catch (e) {
       console.warn('Error parsing model extracted block:', e);
@@ -134,8 +209,11 @@ function handleModelOutput(originalText: string, rawReply: string): ChatResponse
   return {
     messageId: 'open-model-' + Date.now(),
     reply: cleanedReply,
-    intent: match ? 'OPERATIONAL_UPDATE' : 'OPEN_AI_CHAT',
+    intent: seatActionCard ? 'SEAT_AGENT_ACTION' : match ? 'OPERATIONAL_UPDATE' : 'OPEN_AI_CHAT',
     isCorrection: false,
+    seatActionCard,
+    updatedSeats,
+    pendingSeatAction: null,
     extracted,
     timestamp: new Date().toISOString()
   };

@@ -18,11 +18,23 @@ import {
   SeatSummary,
   fetchSeats,
   getSeatSummary,
-  purgeLegacyLocalSeatData
+  purgeLegacyLocalSeatData,
+  setStandaloneSeatCacheFromCloud
 } from './services/seatService.ts';
-import { getLocalDashboardStats } from './services/localAiEngine.ts';
+import {
+  getLocalDashboardStats,
+  saveLocalDashboardStats,
+  saveLocalReports,
+  setLocalEngineCloudSync
+} from './services/localAiEngine.ts';
+import {
+  saveJarvisMemories,
+  setJarvisMemoriesCloudSync,
+  JarvisMemory
+} from './services/jarvisEngine.ts';
+import type { DailyReportItem } from './services/api.ts';
 import { JarvisAlertToast } from './components/JarvisAlertToast.tsx';
-import { RefreshCw, Smartphone, FileText, Bell, BellOff, Clock, LogOut, ShieldCheck } from 'lucide-react';
+import { RefreshCw, Smartphone, FileText, Bell, BellOff, Clock, LogOut, ShieldCheck, Cloud } from 'lucide-react';
 
 export default function App() {
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
@@ -39,6 +51,10 @@ export default function App() {
   const [seats, setSeats] = useState<SeatRecord[]>([]);
   const [seatSummary, setSeatSummary] = useState<SeatSummary>(() => getSeatSummary([]));
   const [refreshing, setRefreshing] = useState(false);
+  const [cloudSyncedEngine, setCloudSyncedEngine] = useState<string | null>(null);
+  const [pushSubscribed, setPushSubscribed] = useState(false);
+  const [pushStatusText, setPushStatusText] = useState<string | null>(null);
+  const [pushBusy, setPushBusy] = useState(false);
 
   const checkAuth = useCallback(async () => {
     purgeLegacyLocalSeatData();
@@ -85,10 +101,46 @@ export default function App() {
     return () => notificationService.stopHourlyWatcher();
   }, [authStatus?.authenticated]);
 
-  const loadStats = useCallback(async (overrideSeats?: SeatRecord[]) => {
+  const pullLatestCloudState = useCallback(async () => {
+    if (api.isBackendAvailable() || !api.isAuthServerAvailable()) return;
+    const cloudState = await api.cloudGetState();
+    if (!cloudState?.ok) return;
+
+    setCloudSyncedEngine(cloudState.engine || 'netlify-blobs');
+    if (Array.isArray(cloudState.seats) && cloudState.seats.length === 100) {
+      setStandaloneSeatCacheFromCloud(cloudState.seats as SeatRecord[]);
+    }
+
+    const appState = cloudState.appState || {};
+    if (appState.dashboardStats && typeof appState.dashboardStats === 'object') {
+      saveLocalDashboardStats(appState.dashboardStats as DashboardStats, true);
+    }
+    if (Array.isArray(appState.reports)) {
+      saveLocalReports(appState.reports as DailyReportItem[], true);
+    }
+    if (appState.trainingTemplate && typeof appState.trainingTemplate === 'object') {
+      localStorage.setItem('radha_study_hall_training_tpl', JSON.stringify(appState.trainingTemplate));
+    }
+    if (Array.isArray(appState.memories) && appState.memories.length > 0) {
+      saveJarvisMemories(appState.memories as JarvisMemory[], true);
+    }
+    if (appState.chatHistory && typeof appState.chatHistory === 'object') {
+      const remoteChat = appState.chatHistory as { savedAt?: number; messages?: unknown[] };
+      const localRaw = localStorage.getItem('radha_jarvis_chat_history_v1');
+      const localParsed = localRaw ? JSON.parse(localRaw) : null;
+      if (!localParsed?.savedAt || (remoteChat.savedAt && remoteChat.savedAt > localParsed.savedAt)) {
+        localStorage.setItem('radha_jarvis_chat_history_v1', JSON.stringify(remoteChat));
+      }
+    }
+  }, []);
+
+  const loadStats = useCallback(async (overrideSeats?: SeatRecord[], skipCloudPull = false) => {
     if (!authStatus?.authenticated) return;
     setRefreshing(true);
     try {
+      if (!overrideSeats && !skipCloudPull && !api.isBackendAvailable() && api.isCloudDbActive()) {
+        await pullLatestCloudState();
+      }
       const liveSeats = overrideSeats || (await fetchSeats());
       setSeats(liveSeats);
       const liveSummary = getSeatSummary(liveSeats);
@@ -123,14 +175,37 @@ export default function App() {
     } finally {
       setRefreshing(false);
     }
-  }, [authStatus?.authenticated]);
+  }, [authStatus?.authenticated, pullLatestCloudState]);
 
   useEffect(() => {
-    if (!authStatus?.authenticated) return;
-    loadStats();
+    if (!authStatus?.authenticated) {
+      setLocalEngineCloudSync(null);
+      setJarvisMemoriesCloudSync(null);
+      return;
+    }
+
+    const initCloudAndPush = async () => {
+      await pullLatestCloudState();
+      setLocalEngineCloudSync((patch) => {
+        void api.cloudSaveAppState(patch);
+      });
+      setJarvisMemoriesCloudSync((memories) => {
+        void api.cloudSaveAppState({ memories });
+      });
+
+      const pushState = await notificationService.getBackgroundPushState();
+      setPushSubscribed(pushState.subscribed);
+      loadStats(undefined, true);
+    };
+
+    void initCloudAndPush();
     const interval = setInterval(() => loadStats(), 15000);
-    return () => clearInterval(interval);
-  }, [authStatus?.authenticated, loadStats]);
+    return () => {
+      clearInterval(interval);
+      setLocalEngineCloudSync(null);
+      setJarvisMemoriesCloudSync(null);
+    };
+  }, [authStatus?.authenticated, loadStats, pullLatestCloudState]);
 
   const handleLogout = async () => {
     await api.authLogout();
@@ -207,6 +282,14 @@ export default function App() {
                 <span className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-emerald-50 text-emerald-700 text-[10px] font-bold border border-emerald-200/70">
                   <ShieldCheck className="w-3 h-3" /> 2FA Protected
                 </span>
+                {cloudSyncedEngine && (
+                  <span
+                    className="hidden md:inline-flex items-center gap-1 px-2 py-0.5 rounded-full bg-sky-50 text-sky-700 text-[10px] font-bold border border-sky-200/70"
+                    title={`Cloud database active (${cloudSyncedEngine})`}
+                  >
+                    <Cloud className="w-3 h-3" /> Cloud Synced
+                  </span>
+                )}
               </h1>
               <p className="text-[11px] text-emerald-600 font-semibold capitalize">
                 {activeTab === 'dashboard' && 'Dashboard Overview'}
@@ -268,18 +351,70 @@ export default function App() {
                     <p className="text-[11px] text-slate-600 break-words">{nextAlert.title}</p>
                   </div>
 
-                  {notificationService.getPermission() !== 'granted' && (
+                  <div className="space-y-2 pt-1 border-t border-slate-100">
+                    <div className="flex items-center justify-between text-[11px]">
+                      <span className="font-bold text-slate-700">Phone Push (When Closed)</span>
+                      <span
+                        className={`px-2 py-0.5 rounded-full text-[10px] font-bold ${
+                          pushSubscribed
+                            ? 'bg-emerald-100 text-emerald-800'
+                            : 'bg-amber-100 text-amber-800'
+                        }`}
+                      >
+                        {pushSubscribed ? 'Active' : 'Setup Needed'}
+                      </span>
+                    </div>
+
                     <button
                       type="button"
-                      onClick={() => {
-                        notificationService.requestPermission();
-                        setIsNotifMenuOpen(false);
+                      disabled={pushBusy}
+                      onClick={async () => {
+                        setPushBusy(true);
+                        try {
+                          const res = await notificationService.subscribeBackgroundPush();
+                          setPushSubscribed(res.subscribed);
+                          setPushStatusText(res.message);
+                        } catch (err: any) {
+                          setPushStatusText(err?.message || 'Push setup failed.');
+                        } finally {
+                          setPushBusy(false);
+                        }
                       }}
-                      className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                      className="w-full py-2 px-3 bg-emerald-600 hover:bg-emerald-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl cursor-pointer transition-colors"
                     >
-                      Enable Background Browser Notifications
+                      {pushBusy
+                        ? 'Activating...'
+                        : pushSubscribed
+                        ? 'Refresh Phone Push Registration'
+                        : 'Enable Background Push Alerts'}
                     </button>
-                  )}
+
+                    <button
+                      type="button"
+                      disabled={pushBusy}
+                      onClick={async () => {
+                        setPushBusy(true);
+                        try {
+                          setPushStatusText('Sending push in 5s — minimize or close app to test!');
+                          const res = await notificationService.sendDelayedServerPushTest(5);
+                          setPushStatusText(res.message);
+                        } catch (err: any) {
+                          setPushStatusText(err?.message || 'Push test failed.');
+                        } finally {
+                          setPushBusy(false);
+                        }
+                      }}
+                      className="w-full py-2 px-3 bg-slate-100 hover:bg-slate-200 disabled:opacity-50 text-slate-800 text-xs font-bold rounded-xl cursor-pointer transition-colors"
+                    >
+                      Test Push in 5s (Try Closing App)
+                    </button>
+
+                    {pushStatusText && (
+                      <p className="text-[10px] text-slate-600 bg-slate-50 rounded-lg px-2.5 py-1.5 border border-slate-200">
+                        {pushStatusText}
+                      </p>
+                    )}
+                  </div>
                 </div>
               )}
             </div>
@@ -349,7 +484,13 @@ export default function App() {
             />
           )}
 
-          {activeTab === 'chat' && <ChatWidget onUpdateEvent={() => loadStats()} />}
+          {activeTab === 'chat' && (
+            <ChatWidget
+              onUpdateEvent={() => loadStats()}
+              onSeatsUpdated={(updated) => loadStats(updated)}
+              onOpenSeating={() => setActiveTab('seats')}
+            />
+          )}
 
           {activeTab === 'training' && <BotTrainingStudio />}
 

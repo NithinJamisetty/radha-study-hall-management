@@ -1,5 +1,6 @@
-import React from 'react';
-import { X, Smartphone, Download, CheckCircle, Share, PlusSquare } from 'lucide-react';
+import React, { useState } from 'react';
+import { X, Smartphone, Download, Share, PlusSquare, BellRing, CheckCircle2 } from 'lucide-react';
+import { notificationService } from '../services/notificationService.ts';
 
 interface InstallAppModalProps {
   isOpen: boolean;
@@ -12,6 +13,9 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
   onClose, 
   deferredPrompt 
 }) => {
+  const [pushStatusMsg, setPushStatusMsg] = useState<string | null>(null);
+  const [subscribing, setSubscribing] = useState(false);
+
   if (!isOpen) return null;
 
   const handleInstallClick = async () => {
@@ -21,6 +25,18 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
       if (choiceResult.outcome === 'accepted') {
         onClose();
       }
+    }
+  };
+
+  const handleEnablePush = async () => {
+    setSubscribing(true);
+    try {
+      const res = await notificationService.subscribeBackgroundPush();
+      setPushStatusMsg(res.message);
+    } catch (err: any) {
+      setPushStatusMsg(err?.message || 'Could not enable background push.');
+    } finally {
+      setSubscribing(false);
     }
   };
 
@@ -100,13 +116,40 @@ export const InstallAppModal: React.FC<InstallAppModalProps> = ({
                   <span>On Android (Chrome):</span>
                 </div>
                 <p className="text-slate-600 text-[11px] leading-relaxed">
-                  1. Tap the <strong>3 vertical dots</strong> (⋮) in the top right.
+                  1. Tap the <strong>3 vertical dots</strong> (⋮) in the top right (avoid Bookmark; use Install).
                   <br />
-                  2. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong>.
+                  2. Tap <strong>Install app</strong> or <strong>Add to Home screen</strong> so it runs as a real standalone app.
                 </p>
               </div>
             </div>
           )}
+
+          {/* Background Push Opt-in even when app is closed */}
+          <div className="p-3.5 rounded-2xl bg-sky-50/70 border border-sky-200/80 space-y-2">
+            <div className="flex items-start gap-2.5">
+              <BellRing className="w-4 h-4 text-sky-600 flex-shrink-0 mt-0.5" />
+              <div className="text-[11px] text-slate-700 leading-relaxed">
+                <span className="font-bold text-slate-900 block">
+                  Background Phone Notifications (Even When Closed)
+                </span>
+                After installing to your Home Screen, open from that app icon and tap below once to register Web Push alerts.
+              </div>
+            </div>
+            <button
+              type="button"
+              onClick={handleEnablePush}
+              disabled={subscribing}
+              className="w-full py-2 bg-sky-600 hover:bg-sky-500 disabled:opacity-50 text-white text-xs font-bold rounded-xl transition-colors cursor-pointer flex items-center justify-center gap-1.5"
+            >
+              <CheckCircle2 className="w-3.5 h-3.5" />
+              <span>{subscribing ? 'Activating Push...' : 'Enable Background Notifications'}</span>
+            </button>
+            {pushStatusMsg && (
+              <p className="text-[11px] font-medium text-sky-900 bg-white/80 rounded-lg px-2.5 py-1.5 border border-sky-200">
+                {pushStatusMsg}
+              </p>
+            )}
+          </div>
         </div>
 
         {/* Footer */}

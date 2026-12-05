@@ -14,6 +14,9 @@ import {
   logoutStandalone
 } from '../utils/clientTotp.ts';
 
+import type { SeatRecord } from './seatService.ts';
+import type { PendingSeatAction, SeatActionCardSummary } from '../utils/seatCommandAgent.ts';
+
 export interface AuthStatus {
   authenticated: boolean;
   setupRequired: boolean;
@@ -28,6 +31,9 @@ export interface ChatResponse {
   reply: string;
   intent: string;
   isCorrection: boolean;
+  seatActionCard?: SeatActionCardSummary;
+  updatedSeats?: SeatRecord[];
+  pendingSeatAction?: PendingSeatAction | null;
   extracted: {
     newAdmissions?: number;
     studentsLeft?: number;
@@ -94,6 +100,8 @@ const API_BASE = (import.meta.env.VITE_API_BASE_URL as string | undefined) || '/
 let unauthorizedHandler: (() => void) | null = null;
 let authServerAvailable = true;
 let dataBackendAvailable = true;
+let cloudDbActive = false;
+let cloudEngineName: string | null = null;
 let authPrefix = `${API_BASE}/auth`;
 
 function isJsonResponse(res: Response): boolean {
@@ -126,6 +134,19 @@ export const api = {
 
   isAuthServerAvailable() {
     return authServerAvailable;
+  },
+
+  isCloudDbActive() {
+    return cloudDbActive;
+  },
+
+  getCloudEngineName() {
+    return cloudEngineName;
+  },
+
+  setCloudDbStatus(active: boolean, engine: string | null = null) {
+    cloudDbActive = active;
+    cloudEngineName = engine;
   },
 
   onUnauthorized(cb: (() => void) | null) {
@@ -274,12 +295,59 @@ export const api = {
     return res.json();
   },
 
+  async bulkImportSeatsOnServer(rows: Array<Record<string, unknown>>, replaceAll = false) {
+    if (!dataBackendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
+    const res = await apiFetch('/seats/bulk-import', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ rows, replaceAll })
+    });
+    if (!res.ok || !isJsonResponse(res)) {
+      const errData = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((errData as { error?: string }).error || 'Failed to bulk import seats');
+    }
+    return res.json();
+  },
+
+  async importSeatsExcelOnServer(file: File, replaceAll = false) {
+    if (!dataBackendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
+    const form = new FormData();
+    form.append('file', file);
+    form.append('replaceAll', String(replaceAll));
+    const res = await apiFetch('/seats/import-excel', {
+      method: 'POST',
+      body: form
+    });
+    if (!res.ok || !isJsonResponse(res)) {
+      const errData = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((errData as { error?: string }).error || 'Failed to import Excel file');
+    }
+    return res.json();
+  },
+
+  async undoSeatsOnServer() {
+    if (!dataBackendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
+    const res = await apiFetch('/seats/undo', { method: 'POST' });
+    if (!res.ok || !isJsonResponse(res)) {
+      const errData = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((errData as { error?: string }).error || 'Nothing to undo on server');
+    }
+    return res.json();
+  },
+
   async sendMessage(
     message: string,
     username = 'admin',
-    history: Array<{ role: 'user' | 'assistant'; text: string }> = []
+    history: Array<{ role: 'user' | 'assistant'; text: string }> = [],
+    pendingSeatAction: PendingSeatAction | null = null
   ): Promise<ChatResponse> {
-    const response = await fetchOpenAiModelResponse(message, history);
+    const response = await fetchOpenAiModelResponse(message, history, pendingSeatAction);
 
     const hasDataToSync =
       response.extracted &&
@@ -319,9 +387,11 @@ export const api = {
 
   async getTodayReport(): Promise<DailyReportItem> {
     try {
-      const res = await apiFetch('/reports/today');
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch('/reports/today');
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {
       // fallback below
@@ -352,10 +422,12 @@ export const api = {
 
   async generateDraftReport(date?: string): Promise<DailyReportItem> {
     try {
-      const path = date ? `/reports/generate?date=${date}` : '/reports/generate';
-      const res = await apiFetch(path, { method: 'POST' });
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const path = date ? `/reports/generate?date=${date}` : '/reports/generate';
+        const res = await apiFetch(path, { method: 'POST' });
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
     const stats = getLocalDashboardStats();
@@ -368,17 +440,19 @@ export const api = {
     dispatchImmediately = true
   ): Promise<DailyReportItem> {
     try {
-      const res = await apiFetch(`/reports/${date}/approve`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-          updatedMarkdown,
-          approvedByUsername: 'admin',
-          dispatchImmediately
-        })
-      });
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch(`/reports/${date}/approve`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({
+            updatedMarkdown,
+            approvedByUsername: 'admin',
+            dispatchImmediately
+          })
+        });
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -418,11 +492,13 @@ export const api = {
 
   async sendReportNow(date: string): Promise<DailyReportItem> {
     try {
-      const res = await apiFetch(`/reports/${date}/send-now`, {
-        method: 'POST'
-      });
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch(`/reports/${date}/send-now`, {
+          method: 'POST'
+        });
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -431,6 +507,11 @@ export const api = {
       stats.todayReport.status = 'DISPATCHED';
       stats.todayReport.dispatchedAt = new Date().toISOString();
       saveLocalDashboardStats(stats);
+      const reports = getLocalReports();
+      const idx = reports.findIndex((r) => r.reportDate === date);
+      if (idx >= 0) reports[idx] = stats.todayReport;
+      else reports.unshift(stats.todayReport);
+      saveLocalReports(reports);
       api.openInWhatsApp(stats.todayReport.formattedMarkdown);
       return stats.todayReport;
     }
@@ -450,9 +531,11 @@ export const api = {
 
   async getAllReports(): Promise<DailyReportItem[]> {
     try {
-      const res = await apiFetch('/reports');
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch('/reports');
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -465,11 +548,13 @@ export const api = {
 
   async resolveMaintenance(ticketId: string) {
     try {
-      const res = await apiFetch(`/dashboard/maintenance/${ticketId}/resolve`, {
-        method: 'PATCH'
-      });
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch(`/dashboard/maintenance/${ticketId}/resolve`, {
+          method: 'PATCH'
+        });
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -485,9 +570,11 @@ export const api = {
 
   async getMaintenanceTickets() {
     try {
-      const res = await apiFetch('/dashboard/maintenance');
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch('/dashboard/maintenance');
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -497,9 +584,11 @@ export const api = {
 
   async getTrainingTemplate() {
     try {
-      const res = await apiFetch('/training/template');
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch('/training/template');
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
@@ -515,20 +604,23 @@ export const api = {
 
   async saveTrainingTemplate(template: string, trainingPrompt: string) {
     try {
-      const res = await apiFetch('/training/template', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ template, trainingPrompt })
-      });
-      if (res.ok) {
-        return await res.json();
+      if (dataBackendAvailable) {
+        const res = await apiFetch('/training/template', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          body: JSON.stringify({ template, trainingPrompt })
+        });
+        if (res.ok && isJsonResponse(res)) {
+          return await res.json();
+        }
       }
     } catch {}
 
-    localStorage.setItem(
-      'radha_study_hall_training_tpl',
-      JSON.stringify({ template, trainingPrompt })
-    );
+    const tplObj = { template, trainingPrompt };
+    localStorage.setItem('radha_study_hall_training_tpl', JSON.stringify(tplObj));
+    if (cloudDbActive) {
+      void this.cloudSaveAppState({ trainingTemplate: tplObj });
+    }
     return { status: 'SAVED_LOCALLY', template, trainingPrompt };
   },
 
@@ -544,5 +636,122 @@ export const api = {
       .replace(/<br\s*\/?>/gi, '\n');
     const url = `https://api.whatsapp.com/send?text=${encodeURIComponent(waText)}`;
     window.open(url, '_blank');
+  },
+
+  openWhatsAppToPhone(phone: string, rawText: string) {
+    const digits = phone.replace(/\D/g, '');
+    const normalized = digits.length === 10 ? `91${digits}` : digits;
+    const url = normalized
+      ? `https://api.whatsapp.com/send?phone=${normalized}&text=${encodeURIComponent(rawText)}`
+      : `https://api.whatsapp.com/send?text=${encodeURIComponent(rawText)}`;
+    window.open(url, '_blank');
+  },
+
+  async cloudGetState(): Promise<{
+    ok: boolean;
+    engine?: string;
+    seats?: unknown[] | null;
+    canUndoSeat?: boolean;
+    appState?: Record<string, unknown>;
+  } | null> {
+    try {
+      const res = await apiFetch('/cloud/state');
+      if (res.ok && isJsonResponse(res)) {
+        const data = await res.json();
+        if (data?.ok) {
+          cloudDbActive = true;
+          cloudEngineName = data.engine || 'netlify-blobs';
+          return data;
+        }
+      }
+    } catch {
+      // cloud endpoint unavailable in pure local vite without netlify dev
+    }
+    return null;
+  },
+
+  async cloudSaveSeats(seats: unknown[], saveUndo = true): Promise<boolean> {
+    if (!cloudDbActive) return false;
+    try {
+      const res = await apiFetch('/cloud/seats', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ seats, saveUndo })
+      });
+      return res.ok && isJsonResponse(res);
+    } catch {
+      return false;
+    }
+  },
+
+  async cloudUndoSeats(): Promise<{ ok: boolean; seats?: unknown[] } | null> {
+    if (!cloudDbActive) return null;
+    try {
+      const res = await apiFetch('/cloud/seats/undo', { method: 'POST' });
+      if (res.ok && isJsonResponse(res)) {
+        return await res.json();
+      }
+    } catch {}
+    return null;
+  },
+
+  async cloudSaveAppState(patch: Record<string, unknown>): Promise<boolean> {
+    if (!cloudDbActive) return false;
+    try {
+      const res = await apiFetch('/cloud/app-state', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify(patch)
+      });
+      return res.ok && isJsonResponse(res);
+    } catch {
+      return false;
+    }
+  },
+
+  async pushGetStatus(): Promise<{ publicKey: string; subscriberCount: number } | null> {
+    try {
+      const res = await apiFetch('/push/vapid-public-key');
+      if (res.ok && isJsonResponse(res)) {
+        return await res.json();
+      }
+    } catch {}
+    return null;
+  },
+
+  async pushSubscribe(subscription: PushSubscriptionJSON, deviceLabel: string) {
+    const res = await apiFetch('/push/subscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ subscription, deviceLabel })
+    });
+    if (!res.ok || !isJsonResponse(res)) {
+      const err = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((err as { error?: string }).error || 'Failed to register device push notifications.');
+    }
+    return res.json();
+  },
+
+  async pushUnsubscribe(endpoint: string) {
+    const res = await apiFetch('/push/unsubscribe', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ endpoint })
+    });
+    if (!res.ok || !isJsonResponse(res)) return { subscribed: false };
+    return res.json();
+  },
+
+  async pushSendTest(delaySeconds = 0, title?: string, body?: string) {
+    const res = await apiFetch('/push/test', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ delaySeconds, title, body })
+    });
+    if (!res.ok || !isJsonResponse(res)) {
+      const err = isJsonResponse(res) ? await res.json().catch(() => ({})) : {};
+      throw new Error((err as { error?: string }).error || 'Push delivery failed.');
+    }
+    return res.json();
   }
 };

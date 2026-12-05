@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studyhall-pwa-v4';
+const CACHE_NAME = 'studyhall-pwa-v5';
 
 let autoAlertsEnabled = true;
 let scheduledMessages = {};
@@ -81,7 +81,9 @@ self.addEventListener('periodicsync', (event) => {
 self.addEventListener('push', (event) => {
   let payload = {
     title: 'Radha Study Hall Update',
-    body: 'Scheduled study hall reminder ready.'
+    body: 'Scheduled study hall reminder ready.',
+    tag: 'radha-push-alert',
+    url: '/'
   };
   if (event.data) {
     try {
@@ -93,10 +95,12 @@ self.addEventListener('push', (event) => {
   event.waitUntil(
     self.registration.showNotification(payload.title, {
       body: payload.body,
-      tag: 'radha-push-alert',
+      tag: payload.tag || 'radha-push-alert',
+      renotify: true,
       icon: '/icon-192.png',
       badge: '/icon-192.png',
-      vibrate: [180, 90, 180]
+      vibrate: [180, 90, 180],
+      data: { url: payload.url || '/' }
     })
   );
 });

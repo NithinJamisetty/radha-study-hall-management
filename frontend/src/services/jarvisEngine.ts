@@ -20,6 +20,13 @@ export interface JarvisMemory {
 
 const STORAGE_KEY_MEMORIES = 'radha_jarvis_memories_v2';
 
+type JarvisCloudSyncListener = (memories: JarvisMemory[]) => void;
+let jarvisCloudSyncListener: JarvisCloudSyncListener | null = null;
+
+export function setJarvisMemoriesCloudSync(listener: JarvisCloudSyncListener | null) {
+  jarvisCloudSyncListener = listener;
+}
+
 export const INITIAL_JARVIS_KNOWLEDGE: JarvisMemory[] = [
   {
     id: 'mem-base-1',
@@ -77,9 +84,12 @@ export function getJarvisMemories(): JarvisMemory[] {
   }
 }
 
-export function saveJarvisMemories(memories: JarvisMemory[]) {
+export function saveJarvisMemories(memories: JarvisMemory[], skipCloudEcho = false) {
   if (typeof localStorage !== 'undefined') {
     localStorage.setItem(STORAGE_KEY_MEMORIES, JSON.stringify(memories));
+  }
+  if (!skipCloudEcho && jarvisCloudSyncListener) {
+    jarvisCloudSyncListener(memories);
   }
 }
 

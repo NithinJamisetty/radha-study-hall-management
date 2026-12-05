@@ -7,13 +7,28 @@
   command = "npm run build"
   functions = "netlify/functions"
 
+[functions]
+  node_bundler = "esbuild"
+
 [build.environment]
   NODE_VERSION = "20"
 
-# Route auth API calls directly to Netlify Serverless Function before SPA fallback
+# Route auth, cloud DB, and Web Push API calls directly to Netlify Serverless Functions
 [[redirects]]
   from = "/api/auth/*"
   to = "/.netlify/functions/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/cloud/*"
+  to = "/.netlify/functions/cloud/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/push/*"
+  to = "/.netlify/functions/push/:splat"
   status = 200
   force = true
 

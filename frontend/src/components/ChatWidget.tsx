@@ -15,7 +15,14 @@ import {
   Copy,
   Check,
   Lightbulb,
-  FileText
+  FileText,
+  FileSpreadsheet,
+  Upload,
+  Download,
+  Armchair,
+  Mic,
+  MicOff,
+  Undo2
 } from 'lucide-react';
 import { api, ChatResponse } from '../services/api.ts';
 import { 
@@ -26,9 +33,48 @@ import {
   JarvisMemory,
   processJarvisMessage 
 } from '../services/jarvisEngine.ts';
+import {
+  SeatRecord,
+  importSeatsExcelFile,
+  bulkImportSeats,
+  undoLastSeatChange,
+  BulkSeatImportResult
+} from '../services/seatService.ts';
+import {
+  ParsedSeatRow,
+  ParsedSeatSheetResult,
+  parseSeatSpreadsheetFile,
+  parseSeatSpreadsheetText,
+  looksLikeSpreadsheetText,
+  buildSampleSeatingCsv
+} from '../utils/excelSeatParser.ts';
+import type {
+  PendingSeatAction,
+  SeatActionCardSummary
+} from '../utils/seatCommandAgent.ts';
 
 interface ChatWidgetProps {
   onUpdateEvent: () => void;
+  onSeatsUpdated?: (seats: SeatRecord[]) => void;
+  onOpenSeating?: () => void;
+}
+
+interface SeatImportSummary {
+  sourceName: string;
+  sheetName?: string;
+  totalRowsParsed: number;
+  updatedCount: number;
+  vacatedCount: number;
+  skippedCount: number;
+  occupiedTotal: number;
+  maleCount: number;
+  femaleCount: number;
+  acOccupied: number;
+  nonAcOccupied: number;
+  detectedColumns: string[];
+  replaceAll: boolean;
+  parsedRows: ParsedSeatRow[];
+  errors: string[];
 }
 
 interface Message {
@@ -39,29 +85,201 @@ interface Message {
   extracted?: ChatResponse['extracted'];
   isCorrection?: boolean;
   intent?: string;
+  seatImportSummary?: SeatImportSummary;
+  seatActionCard?: SeatActionCardSummary;
 }
 
-export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
-  const [messages, setMessages] = useState<Message[]>([
-    {
-      id: 'init-1',
-      sender: 'bot',
-      text: "👋 Welcome to Radha Study Hall Assistant! Powered by Open AI Models, I work just like ChatGPT to help you manage operations, answer questions, draft WhatsApp notices, give revenue advice, and log attendance throughout the day.",
-      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+const CHAT_STORAGE_KEY = 'radha_jarvis_chat_history_v1';
+const CHAT_RETENTION_MS = 36 * 60 * 60 * 1000; // Kept at least 1 full day (36 hours)
+
+function createWelcomeMessage(): Message {
+  return {
+    id: 'init-1',
+    sender: 'bot',
+    text: "👋 Welcome to Radha Study Hall Assistant! Powered by Open AI Models, I work just like ChatGPT / Gemini as your own personal agent — ask questions, update any seat by typing (e.g. \"Update person name in seat 44 in AC to Rahul Sharma\"), log daily operations, or upload student Excel sheets.",
+    timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+  };
+}
+
+function loadPersistedChatState(): {
+  messages: Message[];
+  pendingSeatAction: PendingSeatAction | null;
+} {
+  if (typeof localStorage === 'undefined') {
+    return { messages: [createWelcomeMessage()], pendingSeatAction: null };
+  }
+  try {
+    const raw = localStorage.getItem(CHAT_STORAGE_KEY);
+    if (!raw) return { messages: [createWelcomeMessage()], pendingSeatAction: null };
+    const parsed = JSON.parse(raw) as {
+      savedAt?: number;
+      messages?: Message[];
+      pendingSeatAction?: PendingSeatAction | null;
+    };
+    if (!parsed.savedAt || Date.now() - parsed.savedAt > CHAT_RETENTION_MS) {
+      localStorage.removeItem(CHAT_STORAGE_KEY);
+      return { messages: [createWelcomeMessage()], pendingSeatAction: null };
     }
-  ]);
+    if (!Array.isArray(parsed.messages) || parsed.messages.length === 0) {
+      return { messages: [createWelcomeMessage()], pendingSeatAction: null };
+    }
+    return {
+      messages: parsed.messages.slice(-80),
+      pendingSeatAction: parsed.pendingSeatAction ?? null
+    };
+  } catch {
+    return { messages: [createWelcomeMessage()], pendingSeatAction: null };
+  }
+}
+
+export const ChatWidget: React.FC<ChatWidgetProps> = ({
+  onUpdateEvent,
+  onSeatsUpdated,
+  onOpenSeating
+}) => {
+  const initialStateRef = useRef<{
+    messages: Message[];
+    pendingSeatAction: PendingSeatAction | null;
+  } | null>(null);
+  if (!initialStateRef.current) {
+    initialStateRef.current = loadPersistedChatState();
+  }
+
+  const [messages, setMessages] = useState<Message[]>(initialStateRef.current.messages);
+  const [pendingSeatAction, setPendingSeatAction] = useState<PendingSeatAction | null>(
+    initialStateRef.current.pendingSeatAction
+  );
   const [inputText, setInputText] = useState('');
   const [isLoading, setIsLoading] = useState(false);
   const [showMemoryModal, setShowMemoryModal] = useState(false);
   const [memories, setMemories] = useState<JarvisMemory[]>([]);
   const [newMemoryText, setNewMemoryText] = useState('');
   const [copiedId, setCopiedId] = useState<string | null>(null);
+  const [replaceAllOnImport, setReplaceAllOnImport] = useState(false);
+  const [isDraggingFile, setIsDraggingFile] = useState(false);
+  const [isListeningVoice, setIsListeningVoice] = useState(false);
 
   const messagesEndRef = useRef<HTMLDivElement>(null);
+  const fileInputRef = useRef<HTMLInputElement>(null);
+  const recognitionRef = useRef<any>(null);
 
   useEffect(() => {
     setMemories(getJarvisMemories());
   }, []);
+
+  useEffect(() => {
+    if (typeof localStorage === 'undefined') return;
+    try {
+      const compactMessages = messages.slice(-80).map((m) =>
+        m.seatImportSummary
+          ? {
+              ...m,
+              seatImportSummary: {
+                ...m.seatImportSummary,
+                parsedRows: []
+              }
+            }
+          : m
+      );
+      const payload = {
+        savedAt: Date.now(),
+        messages: compactMessages,
+        pendingSeatAction
+      };
+      localStorage.setItem(CHAT_STORAGE_KEY, JSON.stringify(payload));
+      if (api.isCloudDbActive() && compactMessages.length > 1) {
+        void api.cloudSaveAppState({ chatHistory: payload, memories });
+      }
+    } catch {
+      // ignore storage quota errors
+    }
+  }, [messages, pendingSeatAction, memories]);
+
+  const handleToggleVoice = () => {
+    const SpeechRec =
+      (window as any).SpeechRecognition || (window as any).webkitSpeechRecognition;
+    if (!SpeechRec) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'bot-mic-' + Date.now(),
+          sender: 'bot',
+          text: '🎙️ Voice dictation requires Chrome, Edge, or Safari with Microphone permission.',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      return;
+    }
+
+    if (isListeningVoice && recognitionRef.current) {
+      recognitionRef.current.stop();
+      setIsListeningVoice(false);
+      return;
+    }
+
+    try {
+      const rec = new SpeechRec();
+      rec.lang = 'en-IN';
+      rec.interimResults = false;
+      rec.maxAlternatives = 1;
+      rec.onresult = (event: any) => {
+        const transcript = event?.results?.[0]?.[0]?.transcript || '';
+        if (transcript.trim()) {
+          setInputText((prev) => (prev ? `${prev} ${transcript}` : transcript).trim());
+        }
+      };
+      rec.onerror = () => setIsListeningVoice(false);
+      rec.onend = () => setIsListeningVoice(false);
+      recognitionRef.current = rec;
+      rec.start();
+      setIsListeningVoice(true);
+    } catch {
+      setIsListeningVoice(false);
+    }
+  };
+
+  const handleUndoSeatChange = async () => {
+    if (isLoading) return;
+    setIsLoading(true);
+    try {
+      const restored = await undoLastSeatChange();
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'bot-undo-' + Date.now(),
+          sender: 'bot',
+          text: '↩️ Undid last seating change and restored previous 100-seat state!',
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      if (onSeatsUpdated) onSeatsUpdated(restored);
+      else onUpdateEvent();
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'bot-undo-err-' + Date.now(),
+          sender: 'bot',
+          text: `⚠️ ${err?.message || 'Nothing to undo yet.'}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleClearChat = () => {
+    const fresh = [createWelcomeMessage()];
+    setMessages(fresh);
+    setPendingSeatAction(null);
+    if (typeof localStorage !== 'undefined') {
+      localStorage.setItem(
+        CHAT_STORAGE_KEY,
+        JSON.stringify({ savedAt: Date.now(), messages: fresh, pendingSeatAction: null })
+      );
+    }
+  };
 
   const scrollToBottom = () => {
     messagesEndRef.current?.scrollIntoView({ behavior: 'smooth' });
@@ -73,6 +291,185 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
 
   const refreshMemories = () => {
     setMemories(getJarvisMemories());
+  };
+
+  const buildSeatSummaryFromResult = (
+    result: BulkSeatImportResult,
+    sourceName: string,
+    totalRowsParsed: number,
+    detectedColumns: string[],
+    replaceAll: boolean,
+    parsedRows: ParsedSeatRow[],
+    sheetName?: string
+  ): SeatImportSummary => {
+    const occupied = result.seats.filter((s) => s.status === 'OCCUPIED');
+    return {
+      sourceName,
+      sheetName,
+      totalRowsParsed,
+      updatedCount: result.updatedCount,
+      vacatedCount: result.vacatedCount,
+      skippedCount: result.skippedCount,
+      occupiedTotal: occupied.length,
+      maleCount: occupied.filter((s) => s.occupant?.gender === 'male').length,
+      femaleCount: occupied.filter((s) => s.occupant?.gender === 'female').length,
+      acOccupied: occupied.filter((s) => s.zone === 'AC').length,
+      nonAcOccupied: occupied.filter((s) => s.zone === 'NON_AC').length,
+      detectedColumns,
+      replaceAll,
+      parsedRows,
+      errors: result.errors || []
+    };
+  };
+
+  const pushSeatImportResultMessage = (summary: SeatImportSummary, modeLabel: string) => {
+    const warningLine = summary.errors.length > 0
+      ? `\n• Notes: ${summary.errors.slice(0, 3).join('; ')}${summary.errors.length > 3 ? ` (+${summary.errors.length - 3} more)` : ''}`
+      : '';
+    const reply =
+      `📊 Seating arrangement updated from **${summary.sourceName}** (${modeLabel})!\n` +
+      `• Assigned / Updated: ${summary.updatedCount} seats` +
+      (summary.vacatedCount > 0 ? ` • Vacated: ${summary.vacatedCount}` : '') +
+      `\n• Hall Occupancy: ${summary.occupiedTotal}/100 (AC ${summary.acOccupied}/55, Non-AC ${summary.nonAcOccupied}/45)\n` +
+      `• Chairs Color-Coded: ${summary.maleCount} Male (Light Blue) • ${summary.femaleCount} Female (Light Purple)` +
+      warningLine;
+
+    const botMsg: Message = {
+      id: 'bot-seat-' + Date.now(),
+      sender: 'bot',
+      text: reply,
+      timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
+      intent: 'SEAT_EXCEL_IMPORT',
+      seatImportSummary: summary
+    };
+    setMessages((prev) => [...prev, botMsg]);
+  };
+
+  const applyParsedSheet = async (
+    parsed: ParsedSeatSheetResult,
+    replaceAllOverride?: boolean
+  ) => {
+    const replaceAll = replaceAllOverride ?? replaceAllOnImport;
+    if (parsed.rows.length === 0) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'bot-seat-empty-' + Date.now(),
+          sender: 'bot',
+          text:
+            `⚠️ No valid student seat rows found in **${parsed.sourceName}**.` +
+            (parsed.warnings.length > 0 ? `\n• ${parsed.warnings.join('\n• ')}` : '') +
+            `\n\nTip: Include column headers like \`Seat Code, Student Name, Gender, Phone, Shift, Monthly Fee, Fee Status, Exam Target\`, or click **Sample CSV** below.`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      return;
+    }
+
+    const result = await bulkImportSeats(parsed.rows, replaceAll);
+    const summary = buildSeatSummaryFromResult(
+      result,
+      parsed.sourceName,
+      parsed.rows.length,
+      parsed.detectedColumns,
+      replaceAll,
+      parsed.rows,
+      parsed.sheetName
+    );
+    pushSeatImportResultMessage(summary, replaceAll ? 'Full Hall Sync' : 'Merge / Update');
+    if (onSeatsUpdated) {
+      onSeatsUpdated(result.seats);
+    } else {
+      onUpdateEvent();
+    }
+  };
+
+  const handleExcelFile = async (file: File) => {
+    if (isLoading) return;
+    const modeLabel = replaceAllOnImport ? 'Full Hall Sync' : 'Merge / Update';
+    setMessages((prev) => [
+      ...prev,
+      {
+        id: 'usr-excel-' + Date.now(),
+        sender: 'user',
+        text: `📊 Uploaded Excel Roster: ${file.name} (${modeLabel})`,
+        timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+      }
+    ]);
+    setIsLoading(true);
+    try {
+      const lower = file.name.toLowerCase();
+      if (lower.endsWith('.xls') && api.isBackendAvailable()) {
+        const result = await importSeatsExcelFile(file, [], replaceAllOnImport);
+        const summary = buildSeatSummaryFromResult(
+          result,
+          file.name,
+          result.updatedCount + result.vacatedCount + result.skippedCount,
+          ['Parsed by Server Apache POI'],
+          replaceAllOnImport,
+          []
+        );
+        pushSeatImportResultMessage(summary, modeLabel);
+        if (onSeatsUpdated) {
+          onSeatsUpdated(result.seats);
+        } else {
+          onUpdateEvent();
+        }
+      } else {
+        const parsed = await parseSeatSpreadsheetFile(file);
+        await applyParsedSheet(parsed, replaceAllOnImport);
+      }
+    } catch (err: any) {
+      setMessages((prev) => [
+        ...prev,
+        {
+          id: 'bot-excel-err-' + Date.now(),
+          sender: 'bot',
+          text: `❌ Could not import "${file.name}": ${err?.message || 'Unexpected spreadsheet format.'}`,
+          timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleFullSyncFromCard = async (summary: SeatImportSummary) => {
+    if (isLoading || summary.parsedRows.length === 0) return;
+    setIsLoading(true);
+    try {
+      const result = await bulkImportSeats(summary.parsedRows, true);
+      const nextSummary = buildSeatSummaryFromResult(
+        result,
+        summary.sourceName,
+        summary.totalRowsParsed,
+        summary.detectedColumns,
+        true,
+        summary.parsedRows,
+        summary.sheetName
+      );
+      pushSeatImportResultMessage(nextSummary, 'Full Hall Sync • Unlisted Vacated');
+      if (onSeatsUpdated) {
+        onSeatsUpdated(result.seats);
+      } else {
+        onUpdateEvent();
+      }
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const handleDownloadSampleSheet = () => {
+    const csv = buildSampleSeatingCsv();
+    const blob = new Blob([csv], { type: 'text/csv;charset=utf-8;' });
+    const url = URL.createObjectURL(blob);
+    const link = document.createElement('a');
+    link.href = url;
+    link.download = 'radha_study_hall_seating_template.csv';
+    document.body.appendChild(link);
+    link.click();
+    document.body.removeChild(link);
+    URL.revokeObjectURL(url);
   };
 
   const handleSend = async (textToSend?: string) => {
@@ -90,6 +487,26 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
     if (!textToSend) setInputText('');
     setIsLoading(true);
 
+    if (looksLikeSpreadsheetText(text)) {
+      try {
+        const parsed = parseSeatSpreadsheetText(text, 'Pasted Excel Rows');
+        await applyParsedSheet(parsed, replaceAllOnImport);
+      } catch (err: any) {
+        setMessages((prev) => [
+          ...prev,
+          {
+            id: 'bot-paste-err-' + Date.now(),
+            sender: 'bot',
+            text: `❌ Could not import pasted table: ${err?.message || 'Check column headers.'}`,
+            timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' })
+          }
+        ]);
+      } finally {
+        setIsLoading(false);
+      }
+      return;
+    }
+
     // Provide previous chat history to Open Models for continuous ChatGPT conversation
     const history = messages.map(m => ({
       role: m.sender === 'user' ? ('user' as const) : ('assistant' as const),
@@ -97,7 +514,7 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
     }));
 
     try {
-      const response = await api.sendMessage(text, 'admin', history);
+      const response = await api.sendMessage(text, 'admin', history, pendingSeatAction);
       const botMsg: Message = {
         id: 'bot-' + Date.now(),
         sender: 'bot',
@@ -105,11 +522,17 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
         timestamp: new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' }),
         extracted: response.extracted,
         isCorrection: response.isCorrection,
-        intent: response.intent
+        intent: response.intent,
+        seatActionCard: response.seatActionCard
       };
       setMessages(prev => [...prev, botMsg]);
+      setPendingSeatAction(response.pendingSeatAction ?? null);
       refreshMemories();
-      onUpdateEvent();
+      if (response.updatedSeats && onSeatsUpdated) {
+        onSeatsUpdated(response.updatedSeats);
+      } else {
+        onUpdateEvent();
+      }
     } catch (err) {
       const fallback = processJarvisMessage(text);
       setMessages(prev => [
@@ -185,7 +608,49 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
   ];
 
   return (
-    <div className="flex flex-col h-[calc(100vh-140px)] sm:h-[calc(100vh-160px)] max-w-4xl mx-auto bg-white rounded-3xl shadow-xs border border-slate-200/80 overflow-hidden animate-fade-in relative">
+    <div
+      onDragOver={(e) => {
+        e.preventDefault();
+        if (!isDraggingFile) setIsDraggingFile(true);
+      }}
+      onDragLeave={(e) => {
+        if (e.currentTarget === e.target) setIsDraggingFile(false);
+      }}
+      onDrop={(e) => {
+        e.preventDefault();
+        setIsDraggingFile(false);
+        const dropped = e.dataTransfer.files?.[0];
+        if (dropped) {
+          void handleExcelFile(dropped);
+        }
+      }}
+      className="flex flex-col h-[calc(100vh-140px)] sm:h-[calc(100vh-160px)] max-w-4xl mx-auto bg-white rounded-3xl shadow-xs border border-slate-200/80 overflow-hidden animate-fade-in relative"
+    >
+      <input
+        ref={fileInputRef}
+        type="file"
+        accept=".xlsx,.xls,.csv,.tsv"
+        className="hidden"
+        onChange={(e) => {
+          const picked = e.target.files?.[0];
+          e.target.value = '';
+          if (picked) {
+            void handleExcelFile(picked);
+          }
+        }}
+      />
+
+      {isDraggingFile && (
+        <div className="absolute inset-0 z-40 bg-emerald-50/90 backdrop-blur-xs border-2 border-dashed border-emerald-500 rounded-3xl flex flex-col items-center justify-center p-6 pointer-events-none">
+          <div className="w-14 h-14 rounded-2xl bg-emerald-600 text-white flex items-center justify-center shadow-md mb-3">
+            <FileSpreadsheet className="w-7 h-7" />
+          </div>
+          <p className="text-sm font-bold text-emerald-950">Drop Student Excel / CSV Sheet Here</p>
+          <p className="text-xs text-emerald-700 mt-1">
+            Auto-updates all 100 AC &amp; Non-AC seats with student details &amp; chair colors
+          </p>
+        </div>
+      )}
       
       {/* 1. Header with Open AI Model Badge */}
       <div className="px-4 sm:px-5 py-3 border-b border-slate-100 flex items-center justify-between bg-white flex-shrink-0">
@@ -215,13 +680,24 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
               </span>
             </div>
             <p className="text-[10px] sm:text-[11px] text-slate-500 flex items-center gap-1.5 mt-0.5">
-              <span>Natural Operations &bull; ChatGPT Intelligence</span>
+              <span>Live Hall Agent &bull; Chat Kept 24h+</span>
             </p>
           </div>
         </div>
 
         {/* Action Controls in Header */}
         <div className="flex items-center gap-1.5 sm:gap-2">
+          <button
+            type="button"
+            onClick={() => fileInputRef.current?.click()}
+            disabled={isLoading}
+            className="px-2.5 sm:px-3 py-1.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200/80 rounded-xl text-xs font-bold transition-all flex items-center gap-1.5 shadow-2xs cursor-pointer disabled:opacity-50"
+            title="Upload Student Excel (.xlsx / .csv) to update 100-seat hall"
+          >
+            <FileSpreadsheet className="w-3.5 h-3.5 text-emerald-600" />
+            <span className="hidden sm:inline">Upload Excel</span>
+          </button>
+
           {/* Memory Bank Trigger */}
           <button
             onClick={() => {
@@ -237,6 +713,18 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
               {memories.length}
             </span>
           </button>
+
+          {messages.length > 1 && (
+            <button
+              type="button"
+              onClick={handleClearChat}
+              className="p-1.5 sm:px-2.5 sm:py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-600 rounded-xl text-xs font-semibold transition-colors flex items-center gap-1 cursor-pointer"
+              title="Clear saved chat history"
+            >
+              <Trash2 className="w-3.5 h-3.5" />
+              <span className="hidden md:inline">Clear</span>
+            </button>
+          )}
         </div>
       </div>
 
@@ -450,6 +938,144 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
                     )}
                   </div>
                 )}
+
+                {/* EXCEL SEATING SYNC CARD */}
+                {m.seatImportSummary && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 space-y-2.5">
+                    <div className="p-3 rounded-2xl bg-emerald-50/80 border border-emerald-200/80 space-y-2">
+                      <div className="flex items-center justify-between gap-2">
+                        <div className="flex items-center gap-2">
+                          <div className="w-8 h-8 rounded-xl bg-emerald-600 text-white flex items-center justify-center shadow-2xs">
+                            <FileSpreadsheet className="w-4 h-4" />
+                          </div>
+                          <div>
+                            <div className="font-bold text-xs text-emerald-950">
+                              Seating Synced &bull; {m.seatImportSummary.updatedCount} Updated
+                            </div>
+                            <div className="text-[10px] text-emerald-700">
+                              {m.seatImportSummary.occupiedTotal}/100 Occupied &bull; AC {m.seatImportSummary.acOccupied}/55 &bull; Non-AC {m.seatImportSummary.nonAcOccupied}/45
+                            </div>
+                          </div>
+                        </div>
+                        <CheckCircle2 className="w-4 h-4 text-emerald-600 flex-shrink-0" />
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-1.5 text-[10px] font-semibold">
+                        <span className="px-2 py-0.5 rounded-full bg-sky-100 text-sky-800 border border-sky-200">
+                          Male (Light Blue): {m.seatImportSummary.maleCount}
+                        </span>
+                        <span className="px-2 py-0.5 rounded-full bg-purple-100 text-purple-800 border border-purple-200">
+                          Female (Light Purple): {m.seatImportSummary.femaleCount}
+                        </span>
+                        {m.seatImportSummary.vacatedCount > 0 && (
+                          <span className="px-2 py-0.5 rounded-full bg-white text-slate-700 border border-slate-200">
+                            Vacated: {m.seatImportSummary.vacatedCount}
+                          </span>
+                        )}
+                      </div>
+
+                      {m.seatImportSummary.detectedColumns.length > 0 && (
+                        <p className="text-[10px] text-slate-600">
+                          Mapped columns: {m.seatImportSummary.detectedColumns.join(', ')}
+                        </p>
+                      )}
+                    </div>
+
+                    <div className="flex flex-wrap items-center gap-2">
+                      {onOpenSeating && (
+                        <button
+                          type="button"
+                          onClick={onOpenSeating}
+                          className="px-3 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[11px] font-bold flex items-center gap-1.5 shadow-2xs transition-colors cursor-pointer"
+                        >
+                          <Armchair className="w-3.5 h-3.5" />
+                          <span>Open Seating Map</span>
+                        </button>
+                      )}
+                      {!m.seatImportSummary.replaceAll && m.seatImportSummary.parsedRows.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => handleFullSyncFromCard(m.seatImportSummary!)}
+                          disabled={isLoading}
+                          className="px-3 py-1.5 bg-slate-100 hover:bg-slate-200 text-slate-700 rounded-xl text-[11px] font-semibold transition-colors cursor-pointer disabled:opacity-50"
+                          title="Empty all seats not listed in this Excel file"
+                        >
+                          Vacate Unlisted Seats
+                        </button>
+                      )}
+                      <button
+                        type="button"
+                        onClick={handleUndoSeatChange}
+                        disabled={isLoading}
+                        className="px-3 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-semibold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+                      >
+                        <Undo2 className="w-3 h-3" />
+                        <span>Undo Import</span>
+                      </button>
+                    </div>
+                  </div>
+                )}
+
+                {/* LIVE SINGLE-SEAT AGENT UPDATE CARD */}
+                {m.seatActionCard && (
+                  <div className="mt-3 pt-3 border-t border-slate-100 space-y-2">
+                    <div className="p-3 rounded-2xl bg-sky-50/70 border border-sky-200/80 flex items-center justify-between gap-2 flex-wrap">
+                      <div className="flex items-center gap-2.5">
+                        <div className="w-9 h-9 rounded-xl bg-sky-600 text-white flex items-center justify-center font-extrabold text-[11px] shadow-2xs flex-shrink-0">
+                          {m.seatActionCard.seatCode}
+                        </div>
+                        <div>
+                          <div className="font-bold text-xs text-slate-900 flex flex-wrap items-center gap-1.5">
+                            <span>
+                              {m.seatActionCard.action === 'VACATED'
+                                ? `${m.seatActionCard.seatCode} Marked Empty`
+                                : m.seatActionCard.studentName}
+                            </span>
+                            {m.seatActionCard.gender && m.seatActionCard.action !== 'VACATED' && (
+                              <span
+                                className={`px-1.5 py-0.5 rounded-full text-[9px] font-bold ${
+                                  m.seatActionCard.gender === 'female'
+                                    ? 'bg-purple-100 text-purple-800'
+                                    : 'bg-sky-100 text-sky-800'
+                                }`}
+                              >
+                                {m.seatActionCard.gender === 'female' ? 'Female • Light Purple' : 'Male • Light Blue'}
+                              </span>
+                            )}
+                          </div>
+                          <div className="text-[10px] text-slate-600 mt-0.5">
+                            {m.seatActionCard.hall}
+                            {m.seatActionCard.shift ? ` • ${m.seatActionCard.shift}` : ''}
+                            {m.seatActionCard.monthlyFee ? ` • ₹${m.seatActionCard.monthlyFee.toLocaleString()} (${m.seatActionCard.feeStatus})` : ''}
+                            {m.seatActionCard.secondarySeatCode ? ` • From ${m.seatActionCard.secondarySeatCode}` : ''}
+                          </div>
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-1.5 flex-shrink-0">
+                        <button
+                          type="button"
+                          onClick={handleUndoSeatChange}
+                          disabled={isLoading}
+                          className="px-2.5 py-1.5 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[10px] font-bold flex items-center gap-1 cursor-pointer"
+                          title="Revert this seat change"
+                        >
+                          <Undo2 className="w-3 h-3" />
+                          <span>Undo</span>
+                        </button>
+                        {onOpenSeating && (
+                          <button
+                            type="button"
+                            onClick={onOpenSeating}
+                            className="px-2.5 py-1.5 bg-emerald-600 hover:bg-emerald-500 text-white rounded-xl text-[10px] font-bold flex items-center gap-1 shadow-2xs cursor-pointer"
+                          >
+                            <Armchair className="w-3 h-3" />
+                            <span>View Seat</span>
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                )}
               </div>
 
               {/* Timestamp */}
@@ -477,15 +1103,37 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
       {/* 3. Quick Prompts Bar */}
       <div className="px-4 py-2 bg-slate-50 border-t border-slate-100 flex items-center gap-2 overflow-x-auto no-scrollbar">
         <span className="text-[10px] font-bold uppercase tracking-wider text-slate-400 flex-shrink-0">
-          Try Saying:
+          Excel &amp; Quick Prompts:
         </span>
+        <button
+          type="button"
+          onClick={() => setReplaceAllOnImport((v) => !v)}
+          className={`flex-shrink-0 px-2.5 py-1 text-[11px] font-bold rounded-full border transition-colors cursor-pointer ${
+            replaceAllOnImport
+              ? 'bg-amber-50 text-amber-800 border-amber-300'
+              : 'bg-emerald-50 text-emerald-800 border-emerald-200'
+          }`}
+          title="Toggle whether Excel upload merges matching rows or replaces all 100 seats"
+        >
+          {replaceAllOnImport ? 'Mode: Full Hall Sync' : 'Mode: Merge / Update'}
+        </button>
+        <button
+          type="button"
+          onClick={handleDownloadSampleSheet}
+          className="flex-shrink-0 px-2.5 py-1 bg-white hover:bg-emerald-50 hover:text-emerald-700 text-slate-600 text-[11px] font-semibold rounded-full border border-slate-200/80 hover:border-emerald-200 transition-colors cursor-pointer shadow-2xs flex items-center gap-1"
+          title="Download sample Excel-ready CSV template"
+        >
+          <Download className="w-3 h-3 text-emerald-600" />
+          <span>Sample Sheet CSV</span>
+        </button>
         {[
+          "Update seat 44 in AC name to Priya Sharma, female, paid",
+          "Show expiring fees",
+          "Calculate monthly revenue",
+          "Export seating to Excel",
+          "Who is sitting in AC-44?",
           "Today 5 new students joined",
-          "Collected fees from 12 students with ₹12,500 total",
-          "Evening shift attendance was 85",
-          "Draft a notice for quiet hours after 9 PM",
-          "Give suggestions to increase occupancy",
-          "AC in Room 2 is not working"
+          "Draft a notice for quiet hours after 9 PM"
         ].map((p, idx) => (
           <button
             key={idx}
@@ -499,12 +1147,41 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({ onUpdateEvent }) => {
 
       {/* 4. Input Bar */}
       <div className="p-3 sm:p-4 bg-white border-t border-slate-100 flex items-center gap-2">
+        <button
+          type="button"
+          onClick={() => fileInputRef.current?.click()}
+          disabled={isLoading}
+          title="Import student Excel (.xlsx / .csv) to update Seating"
+          className="p-2.5 bg-emerald-50 hover:bg-emerald-100 text-emerald-700 border border-emerald-200/80 rounded-2xl transition-colors cursor-pointer disabled:opacity-40 flex-shrink-0"
+        >
+          <Upload className="w-4 h-4" />
+        </button>
+        <button
+          type="button"
+          onClick={handleToggleVoice}
+          disabled={isLoading}
+          title={isListeningVoice ? 'Stop voice dictation' : 'Speak command via microphone'}
+          className={`p-2.5 rounded-2xl border transition-colors cursor-pointer disabled:opacity-40 flex-shrink-0 ${
+            isListeningVoice
+              ? 'bg-rose-500 text-white border-rose-500 animate-pulse'
+              : 'bg-slate-50 hover:bg-slate-100 text-slate-600 border-slate-200/80'
+          }`}
+        >
+          {isListeningVoice ? <MicOff className="w-4 h-4" /> : <Mic className="w-4 h-4" />}
+        </button>
         <input
           type="text"
           value={inputText}
           onChange={(e) => setInputText(e.target.value)}
           onKeyDown={(e) => e.key === 'Enter' && handleSend()}
-          placeholder="Ask anything like ChatGPT, teach rules, or log shift numbers..."
+          onPaste={(e) => {
+            const pasted = e.clipboardData?.getData('text');
+            if (pasted && looksLikeSpreadsheetText(pasted)) {
+              e.preventDefault();
+              void handleSend(pasted);
+            }
+          }}
+          placeholder="Ask anything, paste Excel table rows, or upload .xlsx/.csv..."
           className="flex-1 px-4 py-2.5 bg-slate-50 border border-slate-200/80 rounded-2xl text-xs sm:text-sm text-slate-800 placeholder-slate-400 focus:outline-none focus:ring-2 focus:ring-emerald-500/20 focus:border-emerald-500 transition-all"
         />
         <button

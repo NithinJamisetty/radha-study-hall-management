@@ -4,6 +4,18 @@
  */
 
 import { fetchSeats, getSeatSummary } from './seatService.ts';
+import { api } from './api.ts';
+
+function urlBase64ToUint8Array(base64String: string): Uint8Array {
+  const padding = '='.repeat((4 - (base64String.length % 4)) % 4);
+  const base64 = (base64String + padding).replace(/-/g, '+').replace(/_/g, '/');
+  const rawData = atob(base64);
+  const outputArray = new Uint8Array(rawData.length);
+  for (let i = 0; i < rawData.length; ++i) {
+    outputArray[i] = rawData.charCodeAt(i);
+  }
+  return outputArray;
+}
 
 const STORAGE_KEY_HOURLY_ENABLED = 'radha_jarvis_hourly_enabled_v1';
 const STORAGE_KEY_LAST_NOTIFIED_HOUR = 'radha_jarvis_last_notified_hour_v1';
@@ -382,6 +394,134 @@ class NotificationService {
       clearInterval(this.intervalId);
       this.intervalId = null;
     }
+  }
+
+  async getBackgroundPushState(): Promise<{ subscribed: boolean; endpoint?: string }> {
+    try {
+      if (!('serviceWorker' in navigator) || !('PushManager' in window)) {
+        return { subscribed: false };
+      }
+      const reg = await navigator.serviceWorker.getRegistration();
+      if (!reg?.pushManager) return { subscribed: false };
+      const sub = await reg.pushManager.getSubscription();
+      return { subscribed: Boolean(sub), endpoint: sub?.endpoint };
+    } catch {
+      return { subscribed: false };
+    }
+  }
+
+  async subscribeBackgroundPush(): Promise<{
+    subscribed: boolean;
+    subscriberCount: number;
+    message: string;
+  }> {
+    if (!this.isSupported()) {
+      return {
+        subscribed: false,
+        subscriberCount: 0,
+        message: 'On iPhone/iPad, tap Share -> Add to Home Screen first, then open from your Home Screen icon.'
+      };
+    }
+
+    const granted = await this.requestPermission();
+    if (!granted) {
+      return {
+        subscribed: false,
+        subscriberCount: 0,
+        message: 'Notification permission was denied in browser settings.'
+      };
+    }
+
+    if (!('serviceWorker' in navigator)) {
+      return { subscribed: false, subscriberCount: 0, message: 'Service Worker unavailable.' };
+    }
+
+    const reg = await navigator.serviceWorker.ready;
+    try {
+      const regAny = reg as any;
+      if (regAny.periodicSync?.register) {
+        await regAny.periodicSync.register('jarvis-hourly-alerts', { minInterval: 60 * 60 * 1000 });
+      }
+    } catch {
+      // periodicSync unsupported on some browsers; Web Push works instead
+    }
+
+    if (!('PushManager' in window)) {
+      return {
+        subscribed: false,
+        subscriberCount: 0,
+        message: 'Install as Home Screen app first so Web Push is supported.'
+      };
+    }
+
+    const pushMeta = await api.pushGetStatus();
+    if (!pushMeta?.publicKey) {
+      return {
+        subscribed: false,
+        subscriberCount: 0,
+        message: 'Local preview mode active (Background Cloud Web Push runs automatically on Netlify).'
+      };
+    }
+
+    let sub = await reg.pushManager.getSubscription();
+    if (!sub) {
+      const appKeyBytes = urlBase64ToUint8Array(pushMeta.publicKey);
+      const appKeyBuf = appKeyBytes.buffer.slice(
+        appKeyBytes.byteOffset,
+        appKeyBytes.byteOffset + appKeyBytes.byteLength
+      ) as ArrayBuffer;
+      sub = await reg.pushManager.subscribe({
+        userVisibleOnly: true,
+        applicationServerKey: appKeyBuf
+      });
+    }
+
+    const deviceLabel = /iphone|ipad/i.test(navigator.userAgent)
+      ? 'iPhone PWA'
+      : /android/i.test(navigator.userAgent)
+      ? 'Android Phone'
+      : 'Desktop Browser';
+
+    const saved = await api.pushSubscribe(sub.toJSON(), deviceLabel);
+    return {
+      subscribed: true,
+      subscriberCount: saved.subscriberCount || 1,
+      message: 'Background Push active! Phone notifications will arrive even when this app is closed.'
+    };
+  }
+
+  async sendDelayedServerPushTest(delaySeconds = 5): Promise<{ ok: boolean; message: string }> {
+    const pushMeta = await api.pushGetStatus();
+    if (!pushMeta?.publicKey) {
+      setTimeout(() => {
+        void this.sendTestNotification();
+      }, delaySeconds * 1000);
+      return {
+        ok: true,
+        message: `Local timer set (${delaySeconds}s) — cloud Web Push delivers when deployed to Netlify.`
+      };
+    }
+
+    const state = await this.getBackgroundPushState();
+    if (!state.subscribed) {
+      const subRes = await this.subscribeBackgroundPush();
+      if (!subRes.subscribed) {
+        return { ok: false, message: subRes.message };
+      }
+    }
+
+    const res = await api.pushSendTest(
+      delaySeconds,
+      '🔔 Radha Study Hall Push Verified',
+      'Background notification arrived even while minimized/closed!'
+    );
+    return {
+      ok: true,
+      message:
+        res.sent > 0
+          ? `Real background Web Push sent to ${res.sent} device(s)!`
+          : 'Push triggered cleanly.'
+    };
   }
 }
 

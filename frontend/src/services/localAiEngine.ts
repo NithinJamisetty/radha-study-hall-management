@@ -8,6 +8,13 @@ import type { ChatResponse, DashboardStats, DailyReportItem } from './api.ts';
 const STORAGE_KEY_STATS = 'radha_study_hall_stats_v2';
 const STORAGE_KEY_REPORTS = 'radha_study_hall_reports_v1';
 
+type CloudStateListener = (patch: Record<string, unknown>) => void;
+let cloudStateListener: CloudStateListener | null = null;
+
+export function setLocalEngineCloudSync(listener: CloudStateListener | null) {
+  cloudStateListener = listener;
+}
+
 export function getLocalDashboardStats(): DashboardStats {
   const cached = localStorage.getItem(STORAGE_KEY_STATS);
   if (cached) {
@@ -56,8 +63,11 @@ export function getLocalDashboardStats(): DashboardStats {
   return initial;
 }
 
-export function saveLocalDashboardStats(stats: DashboardStats) {
+export function saveLocalDashboardStats(stats: DashboardStats, skipCloudEcho = false) {
   localStorage.setItem(STORAGE_KEY_STATS, JSON.stringify(stats));
+  if (!skipCloudEcho && cloudStateListener) {
+    cloudStateListener({ dashboardStats: stats });
+  }
 }
 
 export function getLocalReports(): DailyReportItem[] {
@@ -71,8 +81,11 @@ export function getLocalReports(): DailyReportItem[] {
   return stats.todayReport ? [stats.todayReport] : [];
 }
 
-export function saveLocalReports(reports: DailyReportItem[]) {
+export function saveLocalReports(reports: DailyReportItem[], skipCloudEcho = false) {
   localStorage.setItem(STORAGE_KEY_REPORTS, JSON.stringify(reports));
+  if (!skipCloudEcho && cloudStateListener) {
+    cloudStateListener({ reports });
+  }
 }
 
 export function compileReportMarkdown(

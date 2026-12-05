@@ -24,7 +24,10 @@ import {
   RotateCcw,
   DoorOpen,
   Compass,
-  Box
+  Box,
+  Download,
+  FileText,
+  Undo2
 } from 'lucide-react';
 import {
   SeatRecord,
@@ -36,15 +39,23 @@ import {
   assignSeat,
   vacateSeat,
   resetSeatsToDefault,
+  undoLastSeatChange,
+  getSeatExpiryStatus,
   getSeatSummary
 } from '../services/seatService.ts';
+import {
+  buildWhatsAppAdmissionReceiptText,
+  buildWhatsAppFeeReminderText,
+  exportSeatsToXlsx
+} from '../utils/excelSeatExporter.ts';
+import { api } from '../services/api.ts';
 
 interface SeatingArrangementProps {
   seats?: SeatRecord[];
   onSeatsChanged?: (updatedSeats?: SeatRecord[]) => void;
 }
 
-type StatusFilter = 'ALL' | 'MALE' | 'FEMALE' | 'EMPTY' | 'FEE_PENDING';
+type StatusFilter = 'ALL' | 'MALE' | 'FEMALE' | 'EMPTY' | 'FEE_PENDING' | 'EXPIRING';
 
 /**
  * Light Blue & Light Purple 3D Study Chair + Desk Visual.
@@ -222,6 +233,13 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
   const [formLocker, setFormLocker] = useState('');
   const [formExam, setFormExam] = useState('UPSC CSE');
   const [formNotes, setFormNotes] = useState('');
+  const [secEnabled, setSecEnabled] = useState(false);
+  const [secName, setSecName] = useState('');
+  const [secGender, setSecGender] = useState<Gender>('female');
+  const [secPhone, setSecPhone] = useState('+91 ');
+  const [secShift, setSecShift] = useState<ShiftType>('Evening');
+  const [secFee, setSecFee] = useState('1400');
+  const [secFeeStatus, setSecFeeStatus] = useState<'PAID' | 'PENDING'>('PAID');
   const [toastMsg, setToastMsg] = useState<string | null>(null);
 
   const summary = useMemo(() => getSeatSummary(seats), [seats]);
@@ -245,6 +263,24 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
       setFormLocker(o.lockerNumber || '');
       setFormExam(o.examTarget || 'UPSC CSE');
       setFormNotes(o.notes || '');
+      if (selectedSeat.secondaryOccupant?.name) {
+        const sec = selectedSeat.secondaryOccupant;
+        setSecEnabled(true);
+        setSecName(sec.name);
+        setSecGender(sec.gender);
+        setSecPhone(sec.phone);
+        setSecShift(sec.shift);
+        setSecFee(String(sec.monthlyFee));
+        setSecFeeStatus(sec.feeStatus);
+      } else {
+        setSecEnabled(false);
+        setSecName('');
+        setSecGender('female');
+        setSecPhone('+91 ');
+        setSecShift('Evening');
+        setSecFee(selectedSeat.isAcZone ? '1400' : '950');
+        setSecFeeStatus('PAID');
+      }
     } else {
       setFormName('');
       setFormGender('male');
@@ -255,6 +291,8 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
       setFormLocker('');
       setFormExam('UPSC CSE');
       setFormNotes('');
+      setSecEnabled(false);
+      setSecName('');
     }
   }, [selectedSeat]);
 
@@ -278,16 +316,23 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
       (seat.status !== 'OCCUPIED' || seat.occupant?.feeStatus !== 'PENDING')
     )
       return false;
+    if (statusFilter === 'EXPIRING') {
+      if (seat.status !== 'OCCUPIED' || !seat.occupant) return false;
+      const exp = getSeatExpiryStatus(seat.occupant);
+      if (exp !== 'OVERDUE' && exp !== 'EXPIRING_SOON') return false;
+    }
 
     if (shiftFilter !== 'ALL') {
-      if (seat.status !== 'OCCUPIED' || seat.occupant?.shift !== shiftFilter) return false;
+      const primaryMatches = seat.occupant?.shift === shiftFilter;
+      const secMatches = seat.secondaryOccupant?.shift === shiftFilter;
+      if (seat.status !== 'OCCUPIED' || (!primaryMatches && !secMatches)) return false;
     }
 
     if (searchQuery.trim()) {
       const q = searchQuery.toLowerCase().trim();
       const seatStr = `${seat.seatCode} ${seat.seatNumber} ${seat.hall}`.toLowerCase();
       const occStr = seat.occupant
-        ? `${seat.occupant.name} ${seat.occupant.phone} ${seat.occupant.examTarget} ${seat.occupant.lockerNumber || ''}`.toLowerCase()
+        ? `${seat.occupant.name} ${seat.occupant.phone} ${seat.occupant.examTarget} ${seat.occupant.lockerNumber || ''} ${seat.secondaryOccupant?.name || ''}`.toLowerCase()
         : 'empty available vacant';
       if (!seatStr.includes(q) && !occStr.includes(q)) return false;
     }
@@ -355,16 +400,31 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
       notes: formNotes.trim() || undefined
     };
 
+    const secondaryOccupant: SeatOccupant | null =
+      secEnabled && secName.trim()
+        ? {
+            name: secName.trim(),
+            gender: secGender,
+            phone: secPhone.trim() || '+91 9800000000',
+            shift: secShift,
+            monthlyFee: parseInt(secFee, 10) || (selectedSeat.isAcZone ? 1400 : 950),
+            feeStatus: secFeeStatus,
+            admissionDate: selectedSeat.secondaryOccupant?.admissionDate || today,
+            validUntil: selectedSeat.secondaryOccupant?.validUntil || nextMonth,
+            examTarget: selectedSeat.secondaryOccupant?.examTarget || 'Competitive Exams'
+          }
+        : null;
+
     setSavingSeat(true);
     try {
-      const updated = await assignSeat(selectedSeat.seatNumber, occupant);
+      const updated = await assignSeat(selectedSeat.seatNumber, occupant, secondaryOccupant);
       setSeats(updated);
       setIsEditing(false);
       onSeatsChanged?.(updated);
       showToast(
-        `${selectedSeat.seatCode} assigned to ${occupant.name} (${
-          occupant.gender === 'male' ? 'Male • Light Blue' : 'Female • Light Purple'
-        })`
+        `${selectedSeat.seatCode} assigned to ${occupant.name}${
+          secondaryOccupant ? ` + ${secondaryOccupant.name} (2 Shifts)` : ''
+        } (${occupant.gender === 'male' ? 'Male • Light Blue' : 'Female • Light Purple'})`
       );
     } catch {
       showToast('Failed to save chair assignment. Check login session.');
@@ -423,6 +483,26 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
     } finally {
       setSavingSeat(false);
     }
+  };
+
+  const handleUndoSeatChange = async () => {
+    if (savingSeat) return;
+    setSavingSeat(true);
+    try {
+      const restored = await undoLastSeatChange();
+      setSeats(restored);
+      onSeatsChanged?.(restored);
+      showToast('Reverted last seat change across all 100 seats');
+    } catch (err: any) {
+      showToast(err?.message || 'No previous seat change available to undo');
+    } finally {
+      setSavingSeat(false);
+    }
+  };
+
+  const handleExportExcel = () => {
+    const outName = exportSeatsToXlsx(seats);
+    showToast(`Exported ${outName}`);
   };
 
   const acZone = summary.halls.find((h) => h.zone === 'AC');
@@ -689,6 +769,11 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
                   id: 'FEE_PENDING',
                   label: `Fee Pending (${summary.feePendingCount})`,
                   activeClass: 'bg-amber-100 text-amber-900 border-amber-300'
+                },
+                {
+                  id: 'EXPIRING',
+                  label: `Due / Expiring (${summary.overdueCount + summary.expiringSoonCount})`,
+                  activeClass: 'bg-rose-100 text-rose-900 border-rose-300'
                 }
               ] as const
             ).map((f) => (
@@ -706,7 +791,7 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
             ))}
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <select
               value={shiftFilter}
               onChange={(e) => setShiftFilter(e.target.value as 'ALL' | ShiftType)}
@@ -718,6 +803,26 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
               <option value="Afternoon">Afternoon (12PM–5PM)</option>
               <option value="Evening">Evening (5PM–11PM)</option>
             </select>
+
+            <button
+              type="button"
+              onClick={handleExportExcel}
+              title="Export all 100 seats to Excel (.xlsx)"
+              className="px-2.5 py-1 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Download className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Export Excel</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleUndoSeatChange}
+              title="Undo last seat change"
+              className="px-2.5 py-1 bg-amber-50 hover:bg-amber-100 text-amber-800 border border-amber-200 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer"
+            >
+              <Undo2 className="w-3.5 h-3.5" />
+              <span>Undo</span>
+            </button>
 
             <button
               onClick={handleResetDemoSeats}
@@ -841,11 +946,25 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
                                 : 'Empty'}
                             </span>
 
-                            {seat.status === 'OCCUPIED' && seat.occupant?.feeStatus === 'PENDING' && (
+                            {seat.status === 'OCCUPIED' && seat.occupant && (getSeatExpiryStatus(seat.occupant) === 'OVERDUE' || getSeatExpiryStatus(seat.occupant) === 'EXPIRING_SOON') && (
                               <span
-                                className="absolute top-1 right-1 w-2 h-2 rounded-full bg-amber-500 ring-2 ring-white"
-                                title="Fee Pending"
+                                className={`absolute top-1 right-1 w-2 h-2 rounded-full ring-2 ring-white ${
+                                  getSeatExpiryStatus(seat.occupant) === 'OVERDUE' ? 'bg-rose-500' : 'bg-amber-500'
+                                }`}
+                                title={
+                                  getSeatExpiryStatus(seat.occupant) === 'OVERDUE'
+                                    ? 'Fee Pending / Overdue'
+                                    : 'Fee Expiring Soon (<= 3 days)'
+                                }
                               />
+                            )}
+                            {seat.status === 'OCCUPIED' && seat.secondaryOccupant?.name && (
+                              <span
+                                className="absolute top-0.5 left-0.5 px-1 py-0.2 rounded bg-teal-600 text-white text-[8px] font-extrabold leading-tight shadow-2xs"
+                                title={`Shared 2nd Shift: ${seat.secondaryOccupant.name} (${seat.secondaryOccupant.shift})`}
+                              >
+                                2x
+                              </span>
                             )}
                           </button>
                         );
@@ -1163,38 +1282,73 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
                       </div>
                     )}
 
+                    {selectedSeat.secondaryOccupant?.name && (
+                      <div className="p-3 rounded-2xl bg-teal-50/80 border border-teal-200/80 text-xs space-y-1">
+                        <div className="flex items-center justify-between">
+                          <span className="font-bold text-[10px] uppercase tracking-wider text-teal-800">
+                            Shared 2nd Shift Occupant
+                          </span>
+                          <span className="px-1.5 py-0.5 rounded-full text-[9px] font-bold bg-white text-teal-800 border border-teal-200">
+                            {selectedSeat.secondaryOccupant.shift}
+                          </span>
+                        </div>
+                        <div className="font-bold text-slate-900">{selectedSeat.secondaryOccupant.name}</div>
+                        <div className="text-[11px] text-slate-600">
+                          {selectedSeat.secondaryOccupant.phone} &bull; ₹{selectedSeat.secondaryOccupant.monthlyFee.toLocaleString()} ({selectedSeat.secondaryOccupant.feeStatus})
+                        </div>
+                      </div>
+                    )}
+
                     <div className="pt-2 border-t border-slate-100 space-y-2">
                       <div className="grid grid-cols-2 gap-2">
-                        <a
-                          href={`https://wa.me/${selectedSeat.occupant.phone.replace(/[^0-9]/g, '')}?text=${encodeURIComponent(
-                            `Hello ${selectedSeat.occupant.name}, this is Radha Study Hall desk regarding Chair ${selectedSeat.seatCode}.`
-                          )}`}
-                          target="_blank"
-                          rel="noopener noreferrer"
-                          className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5"
+                        <button
+                          type="button"
+                          onClick={() =>
+                            api.openWhatsAppToPhone(
+                              selectedSeat.occupant!.phone,
+                              buildWhatsAppFeeReminderText(selectedSeat)
+                            )
+                          }
+                          className="py-2 px-3 bg-emerald-50 hover:bg-emerald-100 text-emerald-800 border border-emerald-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <MessageCircle className="w-3.5 h-3.5 text-emerald-600" />
-                          WhatsApp
-                        </a>
+                          Fee Reminder
+                        </button>
 
+                        <button
+                          type="button"
+                          onClick={() =>
+                            api.openWhatsAppToPhone(
+                              selectedSeat.occupant!.phone,
+                              buildWhatsAppAdmissionReceiptText(selectedSeat)
+                            )
+                          }
+                          className="py-2 px-3 bg-sky-50 hover:bg-sky-100 text-sky-800 border border-sky-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
+                        >
+                          <FileText className="w-3.5 h-3.5 text-sky-600" />
+                          Share Receipt
+                        </button>
+                      </div>
+
+                      <div className="grid grid-cols-2 gap-2">
                         <button
                           type="button"
                           onClick={() => setIsEditing(true)}
                           className="py-2 px-3 bg-slate-900 hover:bg-slate-800 text-white rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 cursor-pointer"
                         >
                           <Edit3 className="w-3.5 h-3.5 text-emerald-400" />
-                          Edit Details
+                          Edit / Add 2nd Shift
+                        </button>
+
+                        <button
+                          type="button"
+                          onClick={handleVacateSeat}
+                          className="py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          Vacate Chair
                         </button>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={handleVacateSeat}
-                        className="w-full py-2 px-3 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-xs font-bold flex items-center justify-center gap-1.5 transition-colors cursor-pointer"
-                      >
-                        <Trash2 className="w-3.5 h-3.5" />
-                        Vacate Chair (Mark Empty)
-                      </button>
                     </div>
                   </div>
                 ) : (
@@ -1374,6 +1528,79 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
                         placeholder="Any cabin preference or reminder..."
                         className="w-full px-3 py-2 text-xs bg-slate-50 border border-slate-200 text-slate-900 rounded-xl focus:outline-none"
                       />
+                    </div>
+
+                    {/* Optional Shared 2nd Shift Student */}
+                    <div className="p-3 rounded-2xl bg-slate-50 border border-slate-200/80 space-y-2.5">
+                      <div className="flex items-center justify-between">
+                        <span className="text-[11px] font-bold text-slate-800">
+                          Share Seat (2nd Half-Day Shift)
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => setSecEnabled((v) => !v)}
+                          className={`px-2 py-0.5 rounded-lg text-[10px] font-bold cursor-pointer ${
+                            secEnabled ? 'bg-teal-600 text-white' : 'bg-slate-200 text-slate-600'
+                          }`}
+                        >
+                          {secEnabled ? 'Enabled' : '+ Add 2nd Student'}
+                        </button>
+                      </div>
+
+                      {secEnabled && (
+                        <div className="space-y-2 pt-1 border-t border-slate-200/70">
+                          <input
+                            type="text"
+                            value={secName}
+                            onChange={(e) => setSecName(e.target.value)}
+                            placeholder="2nd Shift Student Name"
+                            className="w-full px-3 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                          />
+                          <div className="grid grid-cols-2 gap-2">
+                            <select
+                              value={secGender}
+                              onChange={(e) => setSecGender(e.target.value as Gender)}
+                              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                            >
+                              <option value="male">Male</option>
+                              <option value="female">Female</option>
+                            </select>
+                            <select
+                              value={secShift}
+                              onChange={(e) => setSecShift(e.target.value as ShiftType)}
+                              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                            >
+                              <option value="Morning">Morning</option>
+                              <option value="Afternoon">Afternoon</option>
+                              <option value="Evening">Evening</option>
+                            </select>
+                          </div>
+                          <div className="grid grid-cols-3 gap-2">
+                            <input
+                              type="tel"
+                              value={secPhone}
+                              onChange={(e) => setSecPhone(e.target.value)}
+                              placeholder="+91 98..."
+                              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                            />
+                            <input
+                              type="number"
+                              value={secFee}
+                              onChange={(e) => setSecFee(e.target.value)}
+                              placeholder="Fee"
+                              className="px-2.5 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                            />
+                            <select
+                              value={secFeeStatus}
+                              onChange={(e) => setSecFeeStatus(e.target.value as 'PAID' | 'PENDING')}
+                              className="px-2 py-1.5 text-xs bg-white border border-slate-200 rounded-xl focus:outline-none"
+                            >
+                              <option value="PAID">Paid</option>
+                              <option value="PENDING">Pending</option>
+                            </select>
+                          </div>
+                        </div>
+                      )}
                     </div>
 
                     <button
