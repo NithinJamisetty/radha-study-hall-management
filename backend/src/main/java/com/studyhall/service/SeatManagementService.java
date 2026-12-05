@@ -785,6 +785,17 @@ public class SeatManagementService {
         return seatRepository.findAllByOrderBySeatNumberAsc();
     }
 
+    @Transactional
+    public synchronized List<SeatEntity> clearAllSeats() {
+        captureUndoSnapshot();
+        List<SeatEntity> allSeats = getAllSeats();
+        for (SeatEntity s : allSeats) {
+            clearSeatOccupant(s);
+        }
+        seatRepository.saveAll(allSeats);
+        return seatRepository.findAllByOrderBySeatNumberAsc();
+    }
+
     private void seed100Seats() {
         String[] acRows = {"A", "B", "C", "D", "E", "F"};
         String[] nonAcRows = {"G", "H", "J", "K", "L"};

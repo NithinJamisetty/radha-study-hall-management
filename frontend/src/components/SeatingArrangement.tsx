@@ -30,7 +30,8 @@ import {
   Undo2,
   ClipboardList,
   Plus,
-  Upload
+  Upload,
+  Eraser
 } from 'lucide-react';
 import {
   SeatRecord,
@@ -42,6 +43,7 @@ import {
   assignSeat,
   vacateSeat,
   addChairs,
+  clearAllSeats,
   bulkImportSeats,
   importSeatsExcelFile,
   resetSeatsToDefault,
@@ -572,17 +574,42 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
     if (!selectedSeat || !selectedSeat.occupant || savingSeat) return;
     const nextStatus: 'PAID' | 'PENDING' =
       selectedSeat.occupant.feeStatus === 'PAID' ? 'PENDING' : 'PAID';
+    const today = new Date().toISOString().split('T')[0];
+    const nextMonth = new Date(Date.now() + 30 * 86400000).toISOString().split('T')[0];
+    const nextValidUntil =
+      nextStatus === 'PAID' && (!selectedSeat.occupant.validUntil || selectedSeat.occupant.validUntil < today)
+        ? nextMonth
+        : selectedSeat.occupant.validUntil;
     setSavingSeat(true);
     try {
       const updated = await assignSeat(selectedSeat.seatNumber, {
         ...selectedSeat.occupant,
-        feeStatus: nextStatus
+        feeStatus: nextStatus,
+        validUntil: nextValidUntil
       });
       setSeats(updated);
       onSeatsChanged?.(updated);
       showToast(`Chair ${selectedSeat.seatCode} fee marked as ${nextStatus}`);
     } catch {
       showToast('Failed to update fee status.');
+    } finally {
+      setSavingSeat(false);
+    }
+  };
+
+  const handleClearAllSeats = async () => {
+    if (savingSeat) return;
+    if (!window.confirm(`Reset all ${seats.length} chairs to blank (empty)? You can restore them with Undo.`)) {
+      return;
+    }
+    setSavingSeat(true);
+    try {
+      const cleared = await clearAllSeats();
+      setSeats(cleared);
+      onSeatsChanged?.(cleared);
+      showToast(`Cleared all ${cleared.length} seats to blank (White/Empty)`);
+    } catch {
+      showToast('Failed to clear seating.');
     } finally {
       setSavingSeat(false);
     }
@@ -1058,8 +1085,19 @@ export const SeatingArrangement: React.FC<SeatingArrangementProps> = ({
             </button>
 
             <button
+              type="button"
+              onClick={handleClearAllSeats}
+              disabled={savingSeat}
+              title="Reset all seating to blank (empty)"
+              className="px-2.5 py-1 bg-rose-50 hover:bg-rose-100 text-rose-700 border border-rose-200 rounded-xl text-[11px] font-bold flex items-center gap-1 transition-colors cursor-pointer disabled:opacity-50"
+            >
+              <Eraser className="w-3.5 h-3.5" />
+              <span>Reset Blank</span>
+            </button>
+
+            <button
               onClick={handleResetDemoSeats}
-              title="Reset 100-seat layout"
+              title="Restore 100-seat demo layout"
               className="p-1.5 text-slate-400 hover:text-slate-700 hover:bg-slate-100 rounded-xl transition-colors cursor-pointer"
             >
               <RotateCcw className="w-3.5 h-3.5" />

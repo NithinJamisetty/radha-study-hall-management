@@ -7,6 +7,7 @@ import {
   addChairs,
   assignSeat,
   bulkImportSeats,
+  clearAllSeats,
   fetchSeats,
   getSeatExpiryStatus,
   getSeatSummary,
@@ -413,7 +414,7 @@ export async function tryHandleNaturalSeatCommand(
   }
 
   const mentionsSeatOrZone =
-    /\bseats?\b|\bchairs?\b|\bcabins?\b|\bcapacity\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b|\bupi\b|\bwait\s*list\b|\bwaiting\s+list\b|\bexpense\b|\bspent\b|\bnet\s*profit\b|\bp&l\b|\bprofit\b/i.test(lower);
+    /\bseats?\b|\bchairs?\b|\bcabins?\b|\bseating\b|\bcapacity\b|\bac[\s-]?\d+|\bna[\s-]?\d+|\bnon[\s-]?ac\b|\bempty\s+seats?\b|\bpending\s+fees?\b|\bexpir|\boverdue|\bundo\b|\brevert\b|\bexport\b|\bdownload\b|\brevenue\b|\bwhatsapp\s+reminder\b|\breceipt\b|\bvacate\b|\bupi\b|\bwait\s*list\b|\bwaiting\s+list\b|\bexpense\b|\bspent\b|\bnet\s*profit\b|\bp&l\b|\bprofit\b/i.test(lower);
 
   if (!mentionsSeatOrZone) {
     return { handled: false, reply: '' };
@@ -620,6 +621,22 @@ export async function tryHandleNaturalSeatCommand(
   }
 
   const seats = await fetchSeats();
+
+  // 0a-1. Reset all seating to blank ("reset seating to blank", "clear all seats", "make all chairs empty")
+  if (
+    /\b(?:reset|clear|empty|blank|vacate)\b[\s\S]*\b(?:all\s+)?(?:seating|seats|chairs)\b/i.test(lower) &&
+    (/\b(?:all|blank|empty|clear|reset)\b/i.test(lower)) &&
+    !/\b(?:seat|chair|cabin)\s*(?:no|number|#)?\s*\d+\b/i.test(lower) &&
+    !/\bdemo\b/i.test(lower)
+  ) {
+    const cleared = await clearAllSeats();
+    return {
+      handled: true,
+      reply: `🧹 Reset all **${cleared.length} chairs** to blank (Empty). You can upload a fresh Excel sheet or click **Undo** anytime to restore.`,
+      seats: cleared,
+      pendingSeatAction: null
+    };
+  }
 
   // 0a-2. Increase / Add Chairs or Seats ("increase the chairs", "add 10 non-ac chairs", "set AC chairs to 65")
   const wantsChairIncrease =

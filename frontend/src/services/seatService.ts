@@ -69,13 +69,14 @@ let standaloneSeatCache: SeatRecord[] | null = null;
 let cloudSeatsHydrated = false;
 
 export function getSeatExpiryStatus(occupant?: SeatOccupant): 'OVERDUE' | 'EXPIRING_SOON' | 'OK' {
-  if (!occupant?.validUntil) return occupant?.feeStatus === 'PENDING' ? 'OVERDUE' : 'OK';
+  if (!occupant) return 'OK';
+  if (occupant.feeStatus === 'PENDING') return 'OVERDUE';
+  if (!occupant.validUntil) return 'OK';
   const todayMs = new Date(new Date().toISOString().slice(0, 10)).getTime();
   const validMs = new Date(occupant.validUntil.slice(0, 10)).getTime();
-  if (!Number.isFinite(validMs)) return occupant.feeStatus === 'PENDING' ? 'OVERDUE' : 'OK';
+  if (!Number.isFinite(validMs)) return 'OK';
   const diffDays = Math.ceil((validMs - todayMs) / 86400000);
-  if (diffDays < 0 || occupant.feeStatus === 'PENDING') return 'OVERDUE';
-  if (diffDays <= 3) return 'EXPIRING_SOON';
+  if (diffDays >= 0 && diffDays <= 3) return 'EXPIRING_SOON';
   return 'OK';
 }
 
@@ -313,6 +314,23 @@ export async function resetSeatsToDefault(): Promise<SeatRecord[]> {
   const fresh = generateStandaloneFallbackSeats();
   await saveStandaloneSeats(fresh);
   return [...fresh];
+}
+
+export async function clearAllSeats(): Promise<SeatRecord[]> {
+  purgeLegacyLocalSeatData();
+  if (api.isBackendAvailable()) {
+    return api.clearAllSeatsOnServer();
+  }
+  const current = loadStandaloneSeats();
+  saveUndoSnapshotLocal(current);
+  const blank = current.map((s) => ({
+    ...s,
+    status: 'EMPTY' as const,
+    occupant: undefined,
+    secondaryOccupant: undefined
+  }));
+  await saveStandaloneSeats(blank);
+  return [...blank];
 }
 
 export async function undoLastSeatChange(): Promise<SeatRecord[]> {

@@ -308,6 +308,15 @@ export const api = {
     return res.json();
   },
 
+  async clearAllSeatsOnServer() {
+    if (!dataBackendAvailable) {
+      throw new Error('STANDALONE_MODE');
+    }
+    const res = await apiFetch('/seats/clear', { method: 'POST' });
+    if (!res.ok || !isJsonResponse(res)) throw new Error('Failed to clear seats');
+    return res.json();
+  },
+
   async bulkImportSeatsOnServer(rows: Array<Record<string, unknown>>, replaceAll = false) {
     if (!dataBackendAvailable) {
       throw new Error('STANDALONE_MODE');

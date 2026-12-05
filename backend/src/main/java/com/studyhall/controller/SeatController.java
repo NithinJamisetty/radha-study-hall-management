@@ -50,6 +50,14 @@ public class SeatController {
         return ResponseEntity.ok(dtos);
     }
 
+    @PostMapping("/clear")
+    public ResponseEntity<List<Map<String, Object>>> clearAllSeats() {
+        List<Map<String, Object>> dtos = seatService.clearAllSeats().stream()
+                .map(seatService::toDto)
+                .toList();
+        return ResponseEntity.ok(dtos);
+    }
+
     @PostMapping("/undo")
     public ResponseEntity<?> undoSeats() {
         try {
