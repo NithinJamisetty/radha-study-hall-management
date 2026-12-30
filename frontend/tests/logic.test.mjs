@@ -1205,10 +1205,10 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs.readFileSync('src/index.css', 'utf8');
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
-    assert.match(css, /\.chat-page \{[\s\S]*?height: max\(320px, calc\(min\(100dvh, var\(--vvh, 100dvh\)\) - 80px/); // clamped visual viewport, never collapses
-    assert.match(css, /padding-bottom: calc\(62px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
+    assert.match(css, /\.chat-page \{[\s\S]*?height: max\(320px, calc\(min\(100dvh, var\(--vvh, 100dvh\)\) - 44px/); // compact chat header, clamped visual viewport, never collapses
+    assert.match(css, /padding-bottom: calc\(56px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
-    assert.match(app, /chat-bg flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
+    assert.match(app, /chat-bg relative flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
     assert.match(app, /messagesRef\.current/); // scroll container, not page
     assert.doesNotMatch(app, /scrollIntoView/);
     assert.match(app, /max-w-\[210px\] sm:max-w-\[330px\]/); // empty illustration shrinks on mobile
@@ -1218,6 +1218,33 @@ check('data attachment: csv context + seating import detection', () => {
 
 
   const fs2 = await import('node:fs');
+  check('chat: full-screen messages, compact chrome, auto-scroll to latest', () => {
+    const app = fs2.readFileSync('src/App.tsx', 'utf8');
+    const css = fs2.readFileSync('src/index.css', 'utf8');
+    // app header collapses on chat tab: chips row hidden, compact padding/logo
+    assert.match(app, /tab !== 'chat' && \([\s\S]{0,80}col-span-3 order-last flex gap-1\.5/); // no chips row on chat
+    assert.match(app, /tab === 'chat' \? 'py-1' : 'py-2'/);
+    assert.match(app, /LogoMark size=\{tab === 'chat' \? 28 : 36\}/);
+    // slim deepuu hero + chips only before first message
+    assert.match(app, /chat-hero[^"]*px-3\.5 py-1 /);
+    assert.match(app, /DeepuuAvatar size=\{34\} bob interactive/);
+    assert.match(app, /s\.chat\.length === 0 && \(\s*<div className="chat-chips/);
+    // compact bubbles so more of the message fits
+    assert.match(app, /max-w-\[86%\][^"]*px-3 py-2[^"]*text-\[14\.5px\]/);
+    // auto-scroll: helper, mount jump, send/reply follow, keyboard re-pin
+    assert.match(app, /const scrollToLatest = /);
+    assert.match(app, /data-chat-last=\{i === s\.chat\.length - 1/);
+    assert.match(app, /last\.offsetHeight > el\.clientHeight - 16/); // long reply: show its start
+    assert.match(app, /requestAnimationFrame\(\(\) => scrollToLatest\('auto'\)\)/); // on open
+    assert.match(app, /\[s\.chat\.length, busy, importOffer\]/); // on send/reply
+    assert.match(app, /visualViewport\?\.addEventListener\('resize', onResize\)/); // keyboard open
+    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest\('auto'\)/);
+    // height budget: 44px header + slim hero + 44px composer + 56px nav
+    // leaves >=65% of a 780px iPhone screen for messages
+    assert.match(css, /- 44px - env\(safe-area-inset-top\)/);
+    assert.match(css, /@media \(min-width: 1024px\) \{[\s\S]*?\.chat-bg \{ min-height: min\(580px/); // taller desktop panel
+  });
+
   check('mobile: iOS keyboard hides nav/chips, composer sits above keyboard', () => {
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
     const css = fs2.readFileSync('src/index.css', 'utf8');
@@ -1259,12 +1286,12 @@ check('data attachment: csv context + seating import detection', () => {
     // header: two rows, chips full-width row, bell visible
     assert.match(app, /grid grid-cols-\[auto_minmax\(0,1fr\)_auto\]/);
     assert.match(app, /col-span-3 order-last flex gap-1\.5 overflow-x-auto/);
-    assert.match(app, /LogoMark size=\{36\}/);
+    assert.match(app, /LogoMark size=\{tab === 'chat' \? 28 : 36\}/); // compact on chat, 36 elsewhere
     // calmer mobile type: page title 24, hero 27, stat 25, chat bubble 82%/15px
     assert.match(app, /font-display text-\[24px\] sm:text-\[38px\]/);
     assert.match(app, /font-display text-\[27px\] sm:text-\[44px\]/);
     assert.match(app, /font-display text-\[25px\] sm:text-\[34px\]/);
-    assert.match(app, /max-w-\[82%\] sm:max-w-\[68%\] min-w-0[^"]*text-\[15px\]/);
+    assert.match(app, /max-w-\[86%\] sm:max-w-\[68%\] min-w-0[^"]*text-\[14.5px\]/);
     assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?body \{ font-size: 15px; \}/);
   });
 
@@ -1361,7 +1388,7 @@ check('data attachment: csv context + seating import detection', () => {
     assert.equal(viewport.clampVisualViewportHeight(300, 800), 300);
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
     assert.match(app, /clampVisualViewportHeight\(vv \? vv\.height : null, window\.innerHeight\)/);
-    assert.match(app, /onFocus=\{\(\) => window\.setTimeout/); // scroll to bottom after keyboard
+    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest/); // re-pin latest after keyboard opens
     const css = fs2.readFileSync('src/index.css', 'utf8');
     assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/);
   });

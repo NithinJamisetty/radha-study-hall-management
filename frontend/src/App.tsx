@@ -1853,10 +1853,48 @@ function Chat({ s }: { s: HallState }) {
   const messagesRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const st = deriveStats(s);
-  useEffect(() => {
+  // Keep the latest message fully visible without manual scrolling: scroll to
+  // the very bottom, unless the newest message is taller than the viewport —
+  // then show its start so it can be read top-down.
+  const scrollToLatest = (behavior: ScrollBehavior = 'auto') => {
     const el = messagesRef.current;
-    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    if (!el) return;
+    const last = el.querySelector<HTMLElement>('[data-chat-last="true"]');
+    if (last && !busy && !importOffer && last.offsetHeight > el.clientHeight - 16) {
+      const top = el.scrollTop + (last.getBoundingClientRect().top - el.getBoundingClientRect().top) - 10;
+      el.scrollTo({ top: Math.max(0, top), behavior });
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior });
+    }
+  };
+  // On open: jump straight to the latest message (instant, then once more
+  // after layout/fonts settle so nothing is left below the fold).
+  useEffect(() => {
+    scrollToLatest('auto');
+    const raf = requestAnimationFrame(() => scrollToLatest('auto'));
+    const t = window.setTimeout(() => scrollToLatest('auto'), 350);
+    return () => { cancelAnimationFrame(raf); window.clearTimeout(t); };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
+  // On send / reply / typing / import offer: follow the conversation.
+  useEffect(() => {
+    scrollToLatest('smooth');
+    const t = window.setTimeout(() => scrollToLatest('auto'), 450);
+    return () => window.clearTimeout(t);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.chat.length, busy, importOffer]);
+  // Keyboard open/close and rotation resize the visual viewport: re-pin the
+  // latest message so it is never stranded below the composer.
+  useEffect(() => {
+    const onResize = () => window.setTimeout(() => scrollToLatest('auto'), 120);
+    window.visualViewport?.addEventListener('resize', onResize);
+    window.addEventListener('resize', onResize);
+    return () => {
+      window.visualViewport?.removeEventListener('resize', onResize);
+      window.removeEventListener('resize', onResize);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [busy, importOffer]);
 
   async function onFile(f: File) {
     setReading(true);
@@ -1914,16 +1952,16 @@ function Chat({ s }: { s: HallState }) {
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <div className="chat-hero hero-grad hero-rose hero-anim rounded-[22px] sm:rounded-[26px] px-4 py-2.5 sm:px-5 sm:py-4 text-white flex items-center gap-3 depth mb-2.5 sm:mb-3 relative overflow-hidden shrink-0">
+      <div className="chat-hero hero-grad hero-rose hero-anim rounded-[18px] sm:rounded-[26px] px-3.5 py-1 sm:px-5 sm:py-4 text-white flex items-center gap-2.5 sm:gap-3 depth mb-2 sm:mb-3 relative overflow-hidden shrink-0">
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
         <div className="relative shrink-0">
-          <DeepuuAvatar size={44} bob interactive
+          <DeepuuAvatar size={34} bob interactive
             mood={busy ? 'thinking' : celebrating ? 'happy' : waving ? 'wave' : 'idle'} />
         </div>
         <div className="relative flex-1 min-w-0">
-          <div className="font-display font-bold text-[18px] sm:text-[22px] leading-none">deepuu</div>
-          <div className="text-[11px] sm:text-xs text-emerald-100 flex items-start sm:items-center gap-1.5 mt-1 leading-snug">
+          <div className="font-display font-bold text-[16px] sm:text-[22px] leading-none">deepuu</div>
+          <div className="text-[11px] sm:text-xs text-emerald-100 flex items-center gap-1.5 mt-0.5 sm:mt-1 leading-snug">
             <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot shrink-0 mt-1 sm:mt-0" />
             <span>{busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Online · reads pictures & files'}</span>
           </div>
@@ -1932,7 +1970,7 @@ function Chat({ s }: { s: HallState }) {
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div ref={messagesRef} className={`chat-bg flex-1 overflow-y-auto overscroll-contain space-y-3 sm:space-y-3.5 pr-1 pb-2 min-h-0 rounded-[22px] sm:rounded-[26px] px-2.5 sm:px-4 pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2.5 sm:space-y-3.5 pr-1 pb-2 min-h-0 rounded-[18px] sm:rounded-[26px] px-2.5 sm:px-4 pt-2.5 sm:pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
         {s.chat.length === 0 && (
           <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
@@ -1956,10 +1994,11 @@ function Chat({ s }: { s: HallState }) {
             </div>
           </div>
         )}
-        {s.chat.map((m) => (
-          <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
+        {s.chat.map((m, i) => (
+          <div key={m.id} data-chat-last={i === s.chat.length - 1 ? 'true' : undefined}
+            className={`flex items-end gap-1.5 sm:gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
             {m.role === 'bot' && <DeepuuAvatar size={34} subtle />}
-            <div className={`max-w-[82%] sm:max-w-[68%] min-w-0 px-3.5 py-2.5 sm:px-4 sm:py-3 text-[15px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed ${
+            <div className={`max-w-[86%] sm:max-w-[68%] min-w-0 px-3 py-2 sm:px-4 sm:py-3 text-[14.5px] sm:text-[15px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.45] sm:leading-relaxed ${
               m.role === 'user'
                 ? 'text-white rounded-[22px] rounded-br-md depth'
                 : 'glass-layer rounded-[22px] rounded-bl-md text-slate-800'}`}
@@ -2025,7 +2064,8 @@ function Chat({ s }: { s: HallState }) {
         )}
         <div ref={endRef} />
       </div>
-      <div className="chat-chips flex gap-2 overflow-x-auto no-scrollbar py-2 sm:py-2.5 shrink-0 -mx-1 px-1">
+      {s.chat.length === 0 && (
+      <div className="chat-chips flex gap-2 overflow-x-auto no-scrollbar py-1.5 sm:py-2.5 shrink-0 -mx-1 px-1">
         {chips.map((c, i) => (
           <button key={c.label} className="chip chip-in !min-h-[34px] sm:!min-h-[40px] !text-xs sm:!text-[13px] shadow-soft shrink-0" style={{ animationDelay: `${i * 60}ms` }}
             onClick={() => send(c.label)}>
@@ -2033,6 +2073,7 @@ function Chat({ s }: { s: HallState }) {
           </button>
         ))}
       </div>
+      )}
       {attachment && (
         <div className="attach-pop shrink-0 mb-2.5 glass-layer rounded-[20px] p-2.5 flex items-center gap-3">
           {attachment.image ? (
@@ -2072,10 +2113,10 @@ function Chat({ s }: { s: HallState }) {
         <input className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
           placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
           value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu"
-          onFocus={() => window.setTimeout(() => {
-            const el = messagesRef.current;
-            if (el) el.scrollTop = el.scrollHeight;
-          }, 300)} />
+          onFocus={() => {
+            window.setTimeout(() => scrollToLatest('auto'), 300);
+            window.setTimeout(() => scrollToLatest('auto'), 650);
+          }} />
         <button className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
@@ -2909,9 +2950,10 @@ export default function App() {
         {/* mobile sticky glass header */}
         <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-[#171442]/85 border-b border-white/10"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}>
-          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 px-4 py-2 max-w-7xl mx-auto w-full min-w-0">
-            <LogoMark size={36} />
+          <div className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 px-4 max-w-7xl mx-auto w-full min-w-0 ${tab === 'chat' ? 'py-1' : 'py-2'}`}>
+            <LogoMark size={tab === 'chat' ? 28 : 36} />
             <div className="font-display font-bold text-[16px] leading-tight text-cream truncate min-w-0">{s.settings.hallName}</div>
+              {tab !== 'chat' && (
               <div className="col-span-3 order-last flex gap-1.5 overflow-x-auto no-scrollbar min-w-0 max-w-full">
                 <span className="pill pill-green !normal-case !tracking-normal !text-[10px]">{st.totalStudents} students</span>
                 <span className="pill pill-slate !normal-case !tracking-normal !text-[10px]">{st.empty} empty</span>
@@ -2921,15 +2963,16 @@ export default function App() {
                   {sync.state === 'synced' ? 'Synced' : sync.state === 'syncing' ? 'Syncing' : 'Offline'}
                 </span>
               </div>
+              )}
             <button aria-label={reportBanner ? 'Daily report is ready' : 'Reports'} onClick={() => go('reports')}
-              className="relative w-10 h-10 rounded-2xl bg-white/10 border border-white/15 shadow-soft flex items-center justify-center text-cream shrink-0">
+              className={`relative ${tab === 'chat' ? 'w-9 h-9' : 'w-10 h-10'} rounded-2xl bg-white/10 border border-white/15 shadow-soft flex items-center justify-center text-cream shrink-0`}>
               <Bell className="w-[18px] h-[18px]" />
               {reportBanner && <span className="absolute top-2 right-2.5 w-2.5 h-2.5 rounded-full bg-gold-500 ring-2 ring-cream animate-pulse" />}
             </button>
           </div>
         </header>
 
-        <div className={`max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 ${tab === 'chat' ? 'chat-page pt-2.5 sm:pt-4 lg:pt-6' : 'pt-4 sm:pt-6 lg:pt-8 pb-28 lg:pb-10'}`}>
+        <div className={`max-w-7xl mx-auto w-full ${tab === 'chat' ? 'chat-page px-3 pt-2 sm:px-6 sm:pt-4 lg:px-8 lg:pt-6' : 'px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-28 lg:pb-10'}`}>
           {reportBanner && tab !== 'reports' && tab !== 'chat' && (
             <button onClick={() => go('reports')}
               className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-gold hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">

@@ -527,16 +527,19 @@ body.keyboard-open .chat-hero { padding-top: .5rem; padding-bottom: .5rem; margi
 }
 
 /* Chat page fits the *visual* viewport exactly (--vvh is kept in sync with
-   visualViewport.height in App.tsx, so it shrinks above the iOS keyboard):
-   mobile header (~80px + safe-area) on top, slim bottom nav (~53px +
-   safe-area) below when the keyboard is closed, composer directly above
-   the keyboard when it is open; only the messages area scrolls. */
+   visualViewport.height in App.tsx, so it shrinks above the iOS keyboard).
+   Full-screen feel: on the chat tab the app header collapses to one compact
+   row (~44px, no chips row), the deepuu hero is slim, suggestion chips show
+   only before the first message — so the messages area gets >=65% of an
+   iPhone screen. Slim bottom nav (~53px + safe-area) below when the
+   keyboard is closed, composer directly above the keyboard when open;
+   only the messages area scrolls. */
 .chat-page {
   display: flex; flex-direction: column;
   /* 100dvh layout, shrunk only by a sane clamped --vvh (see viewport.ts);
      max() guarantees the container can never collapse to a blank strip. */
-  height: max(320px, calc(min(100dvh, var(--vvh, 100dvh)) - 80px - env(safe-area-inset-top)));
-  padding-bottom: calc(62px + env(safe-area-inset-bottom));
+  height: max(320px, calc(min(100dvh, var(--vvh, 100dvh)) - 44px - env(safe-area-inset-top)));
+  padding-bottom: calc(56px + env(safe-area-inset-bottom));
   overscroll-behavior: contain;
 }
 body.keyboard-open .chat-page {
@@ -545,7 +548,9 @@ body.keyboard-open .chat-page {
 .chat-page > .page-enter { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-shell { flex: 1; min-height: 0; }
 @media (min-width: 1024px) {
-  .chat-page { height: 100dvh; padding-bottom: 1.5rem; }
+  .chat-page { height: 100dvh; min-height: calc(100dvh - 0px); padding-bottom: 1.25rem; }
+  /* taller desktop chat panel: messages never feel like a small box */
+  .chat-bg { min-height: min(580px, calc(100dvh - 250px)); }
 }
 
 /* ---------- small-phone scale (<=639px): calmer type, fluid controls ---------- */
