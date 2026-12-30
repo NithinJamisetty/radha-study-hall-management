@@ -1069,7 +1069,7 @@ function Seating({ s }: { s: HallState }) {
             </button>
           ))}
         </div>
-        <div className="seg seg-dark shrink-0 max-w-full">
+        <div className="seg seg-dark seg-wrap shrink-0 max-w-full">
           {(['all', 'empty', 'occupied', 'pending', 'male', 'female'] as const).map((f) => (
             <button key={f} className={`capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>
               {(f === 'male' || f === 'female') && (
@@ -1923,9 +1923,9 @@ function Chat({ s }: { s: HallState }) {
         </div>
         <div className="relative flex-1 min-w-0">
           <div className="font-display font-bold text-[18px] sm:text-[22px] leading-none">deepuu</div>
-          <div className="text-[11px] sm:text-xs text-emerald-100 flex items-center gap-1.5 mt-1 truncate">
-            <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
-            {busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Your study hall assistant · online · reads pictures & files'}
+          <div className="text-[11px] sm:text-xs text-emerald-100 flex items-start sm:items-center gap-1.5 mt-1 leading-snug">
+            <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot shrink-0 mt-1 sm:mt-0" />
+            <span>{busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Online · reads pictures & files'}</span>
           </div>
         </div>
         <span className="relative hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
