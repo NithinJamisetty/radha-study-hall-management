@@ -22,6 +22,8 @@ import {
 import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
 import { PreparedAttachment, planSummary, prepareAttachment } from './attach.ts';
 import { SyncStatus, startSync } from './sync.ts';
+import { HallWorld } from './scene.tsx';
+import { WORLD_HOTSPOTS } from './world.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
@@ -443,7 +445,7 @@ function Unlock({ status, hallName, onUnlocked }: {
           <p className="text-emerald-50/90 text-sm sm:text-base leading-relaxed mt-4 max-w-md rise" style={{ animationDelay: '160ms' }}>
             Seating, fees, attendance and the daily 9 PM report — managed in one place, with deepuu by your side.
           </p>
-          <MiniHall className="w-[min(420px,100%)] mt-6 lg:mt-9 rise" />
+          <div className="mt-6 lg:mt-9 rise"><HallWorld compact /></div>
           <div className="flex flex-wrap gap-2 mt-7 rise" style={{ animationDelay: '240ms' }}>
             {[
               { icon: Armchair, t: 'AC + Non-AC seating, live on every device' },
@@ -566,6 +568,18 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   ].slice(0, 6);
   return (
     <div className="space-y-4 sm:space-y-5">
+      {/* interactive 3D-world room: tap deepuu, laptop, desk, shelf… */}
+      <div className="rise">
+        <HallWorld go={go}
+          occupancy={`${st.occupied}/${st.totalSeats} seats filled · ${pct}%`}
+          todayFees={`${inr(st.todayFees.total)} collected today`} />
+        <div className="flex flex-wrap gap-1.5 mt-2.5" aria-label="Room shortcuts">
+          {WORLD_HOTSPOTS.map((h) => (
+            <button key={h.id} className="chip" title={h.hint} onClick={() => go(h.tab)}>{h.label}</button>
+          ))}
+        </div>
+        <p className="text-xs text-slate-300 mt-2">Tap deepuu on the table to chat, the laptop for home, the left desk for seating — every object in the room opens its page.</p>
+      </div>
       {/* hero band */}
       <div className="hero-grad hero-emerald hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
         <div className="orb orb-drift w-56 h-56 -right-10 -top-16 bg-gold-400/35" />

@@ -465,3 +465,52 @@ netlify-drawer, [data-netlify-drawer], #netlify-badge, .netlify-badge { display:
   .anim-drawer { animation: drawer-in .42s cubic-bezier(.16,1,.3,1) backwards; }
   .anim-pop { animation: pop .3s cubic-bezier(.16,1,.3,1) backwards; }
 }
+
+/* ---------- interactive 3D-world room (Overview hero / Unlock) ---------- */
+.world-room { position: relative; border-radius: 30px; overflow: hidden; isolation: isolate;
+  box-shadow: 0 30px 60px -24px rgba(15,10,60,.65), inset 0 1px 0 rgba(255,255,255,.35);
+  border: 1px solid rgba(255,255,255,.22); background: #312e81; }
+.world-room-svg { display: block; width: 100%; height: auto; }
+.world-room-compact { border-radius: 24px; }
+.world-hotspot { position: absolute; z-index: 3; border-radius: 18px; cursor: pointer;
+  background: transparent; border: 0; padding: 0; min-width: 44px; min-height: 44px;
+  transition: transform .25s cubic-bezier(.16,1,.3,1), background .25s; }
+.world-hotspot:hover, .world-hotspot:focus-visible { transform: translateY(-4px) scale(1.03);
+  background: radial-gradient(closest-side, rgba(255,255,255,.22), transparent); outline: none; }
+.world-hotspot:focus-visible { box-shadow: inset 0 0 0 3px #fbbf24; }
+.world-hotspot-ring { position: absolute; left: 50%; bottom: 6%; width: 34px; height: 34px;
+  transform: translateX(-50%); border-radius: 999px; border: 3px solid rgba(251,191,36,.95);
+  box-shadow: 0 0 0 0 rgba(251,191,36,.55); animation: world-ring 2.2s ease-out infinite; pointer-events: none; }
+.world-hotspot-primary .world-hotspot-ring { width: 42px; height: 42px; border-color: #fff; }
+@keyframes world-ring { 0% { box-shadow: 0 0 0 0 rgba(251,191,36,.55); opacity: 1; }
+  70% { box-shadow: 0 0 0 16px rgba(251,191,36,0); opacity: .85; } 100% { box-shadow: 0 0 0 0 rgba(251,191,36,0); } }
+.world-hotspot-label { position: absolute; left: 50%; bottom: calc(6% + 40px); transform: translate(-50%, 6px);
+  white-space: nowrap; font-size: 11px; font-weight: 800; letter-spacing: .02em; color: #1e1b4b;
+  background: rgba(255,251,235,.96); border: 1px solid rgba(245,158,11,.5); border-radius: 999px;
+  padding: 3px 9px; box-shadow: 0 8px 18px -8px rgba(0,0,0,.55); opacity: 0; pointer-events: none;
+  transition: opacity .2s, transform .2s; }
+.world-hotspot-primary .world-hotspot-label { opacity: 1; transform: translate(-50%, 0); }
+.world-hotspot:hover .world-hotspot-label, .world-hotspot:focus-visible .world-hotspot-label { opacity: 1; transform: translate(-50%, 0); }
+.world-room-stats { position: absolute; z-index: 4; left: 12px; bottom: 12px; display: flex; flex-wrap: wrap; gap: 8px; }
+.world-room-stats span { font-size: 12px; font-weight: 800; color: #fff; padding: 6px 12px; border-radius: 999px;
+  background: rgba(15,23,42,.55); border: 1px solid rgba(255,255,255,.35); backdrop-filter: blur(8px); }
+@keyframes world-deepuu-bob { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-7px); } }
+.world-deepuu { animation: world-deepuu-bob 3.2s ease-in-out infinite; }
+@keyframes girl-type-l { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(-3.2deg); } }
+@keyframes girl-type-r { 0%,100% { transform: rotate(0deg); } 50% { transform: rotate(3.2deg); } }
+.girl-arm-l { animation: girl-type-l .55s ease-in-out infinite; }
+.girl-arm-r { animation: girl-type-r .55s ease-in-out infinite; animation-delay: .27s; }
+.girl-eye { animation: blink 4.6s ease-in-out infinite; transform-box: fill-box; transform-origin: center; }
+@keyframes world-clock { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.world-clock-hand { animation: world-clock 24s linear infinite; }
+@keyframes world-gear-spin { from { transform: rotate(0deg); } to { transform: rotate(360deg); } }
+.world-gear { animation: world-gear-spin 14s linear infinite; }
+@keyframes world-lamp { 0%,100% { opacity: .75; } 50% { opacity: 1; } }
+.world-lamp-glow { animation: world-lamp 4s ease-in-out infinite; }
+.scene-drift { animation: scene-drift-a 12s ease-in-out infinite; }
+.scene-drift-slow { animation: scene-drift-c 18s ease-in-out infinite; }
+@media (max-width: 640px) {
+  .world-hotspot-label { font-size: 10px; padding: 2px 7px; bottom: calc(6% + 32px); }
+  .world-hotspot-ring { width: 26px; height: 26px; }
+  .world-hotspot-primary .world-hotspot-ring { width: 32px; height: 32px; }
+}

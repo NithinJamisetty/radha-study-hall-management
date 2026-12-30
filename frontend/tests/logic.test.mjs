@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth, excel, attach, sync, utils } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel, attach, sync, utils, world } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -1032,6 +1032,25 @@ check('data attachment: csv context + seating import detection', () => {
     // back to default-ish for any later checks
     store.changeCapacity(55, 45);
     assert.equal(store.getState().seats.length, 100);
+  });
+  check('3D world hotspots route to real pages', () => {
+    const tabs = ['home','seating','students','fees','attendance','chat','reports','repairs','ops','studio','settings'];
+    const byId = Object.fromEntries(world.WORLD_HOTSPOTS.map((h) => [h.id, h]));
+    assert.equal(byId.deepuu.tab, 'chat');
+    assert.equal(byId.laptop.tab, 'home');
+    assert.equal(byId['left-desk'].tab, 'seating');
+    assert.equal(byId.bookshelf.tab, 'students');
+    assert.equal(byId['fee-jar'].tab, 'fees');
+    assert.equal(byId.calendar.tab, 'attendance');
+    assert.equal(byId.papers.tab, 'reports');
+    assert.equal(byId.toolbox.tab, 'repairs');
+    assert.equal(byId['notice-board'].tab, 'studio');
+    assert.equal(byId.door.tab, 'settings');
+    for (const h of world.WORLD_HOTSPOTS) {
+      assert.ok(tabs.includes(h.tab), h.id);
+      assert.ok(h.x >= 0 && h.y >= 0 && h.x + h.w <= 100 && h.y + h.h <= 100, h.id + ' inside scene');
+      assert.ok(h.label && h.hint, h.id + ' labelled');
+    }
   });
 }
 
