@@ -17,8 +17,9 @@ import {
 } from './auth.ts';
 import {
   cloudPull, cloudPush, download, enablePush, exportSeatsXlsx, feeReminderText, requestNotifications, showNotification,
-  importSeatsCsv, inr, qrSvg, seatsCsv, upiLink, waLink,
+  inr, qrSvg, seatsCsv, upiLink, waLink,
 } from './utils.ts';
+import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
 
 function useStore(): HallState {
   return useSyncExternalStore(subscribe, getState, getState);
@@ -388,6 +389,17 @@ function Seating({ s }: { s: HallState }) {
     (!q || x.code.toLowerCase().includes(q.toLowerCase()) ||
       [x.student, x.student2].some((y) => y?.name.toLowerCase().includes(q.toLowerCase()))));
   const fileRef = useRef<HTMLInputElement>(null);
+  const [preview, setPreview] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
+  const [busy, setBusy] = useState(false);
+  async function onExcelFile(f: File) {
+    setBusy(true);
+    try {
+      const plan = await planSeatFileImport(f);
+      setPreview({ plan, fileName: f.name });
+    } catch (e: any) {
+      toast(e?.message || 'File chadavaledu — template format check chey');
+    } finally { setBusy(false); }
+  }
   return (
     <div>
       <PageTitle title="Seating" sub={`AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal} · Empty ${st.empty}`}
@@ -444,19 +456,87 @@ function Seating({ s }: { s: HallState }) {
           </div>
         );
       })}
-      <div className="flex flex-wrap gap-2">
-        <button className="btn-ghost flex items-center gap-1.5" onClick={() => exportSeatsXlsx(s)}><Download className="w-4 h-4" /> Excel export</button>
-        <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}><Download className="w-4 h-4" /> CSV (Sheets ki)</button>
-        <button className="btn-ghost flex items-center gap-1.5" onClick={() => fileRef.current?.click()}><Upload className="w-4 h-4" /> CSV import</button>
-        <input ref={fileRef} type="file" accept=".csv,text/csv" className="hidden" onChange={async (e) => {
-          const f = e.target.files?.[0]; if (!f) return;
-          const r = importSeatsCsv(await f.text());
-          toast(`Import: ${r.assigned} assigned, ${r.skipped} skipped`);
-          e.target.value = '';
-        }} />
+      <div className="card p-4 mb-3">
+        <div className="font-display font-bold mb-1">📊 Excel tho bulk update</div>
+        <p className="text-xs text-slate-500 mb-3">Template download chesi, peru lu fill chesi, malli upload chey — seating motham okesari update avuthundi. Name empty unte aa seat vacate avuthundi.</p>
+        <div className="flex flex-wrap gap-2">
+          <button className="btn-primary flex items-center gap-1.5" disabled={busy} onClick={() => fileRef.current?.click()}>
+            <Upload className="w-4 h-4" /> {busy ? 'Chaduvuthunna…' : 'Excel upload'}
+          </button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download('radha-seating-template.xlsx', templateXlsxBlob(s))}>
+            <Download className="w-4 h-4" /> Template download
+          </button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => exportSeatsXlsx(s)}><Download className="w-4 h-4" /> Excel export</button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}><Download className="w-4 h-4" /> CSV (Sheets ki)</button>
+          <input ref={fileRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={async (e) => {
+            const f = e.target.files?.[0]; e.target.value = '';
+            if (f) await onExcelFile(f);
+          }} />
+        </div>
       </div>
+      {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
       {edit && <SeatEditor seat={edit} onClose={() => setEdit(null)} />}
     </div>
+  );
+}
+
+function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName: string; onClose: () => void }) {
+  const c = plan.counts;
+  const conflicts = plan.rows.filter((r) => r.action === 'replace');
+  const vacates = plan.rows.filter((r) => r.action === 'vacate');
+  const skipped = plan.rows.filter((r) => r.action === 'skip');
+  const changes = c.assign + c.update + c.replace + c.vacate;
+  function confirm() {
+    const r = applyImportPlan(plan);
+    toast(`Excel import ayindi ✓ ${r.assign} new, ${r.update} updated, ${r.replace} replaced, ${r.vacate} vacated`);
+    onClose();
+  }
+  const chip = (label: string, n: number, cls: string) => (
+    <span className={`text-[11px] font-bold px-2 py-1 rounded-full ${cls}`}>{label}: {n}</span>
+  );
+  return (
+    <Sheet title="Excel import preview" onClose={onClose}>
+      <p className="text-xs text-slate-500 mb-3">{fileName} — {c.detected} rows kanipinchayi. Confirm cheste matrame seating change avuthundi.</p>
+      <div className="flex flex-wrap gap-1.5 mb-3">
+        {chip('New assign', c.assign, 'bg-emerald-100 text-emerald-700')}
+        {chip('Update', c.update, 'bg-sky-100 text-sky-700')}
+        {chip('Replace ⚠️', c.replace, 'bg-rose-100 text-rose-700')}
+        {chip('Vacate', c.vacate, 'bg-amber-100 text-amber-700')}
+        {chip('Unchanged', c.unchanged, 'bg-slate-100 text-slate-600')}
+        {chip('Skipped', c.skipped, 'bg-slate-100 text-slate-600')}
+      </div>
+      {conflicts.length > 0 && (
+        <div className="mb-3">
+          <div className="text-sm font-bold text-rose-700 mb-1">⚠️ Occupied seat conflicts ({conflicts.length}) — confirm cheste replace avutharu</div>
+          <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
+            {conflicts.slice(0, 20).map((r) => <div key={r.rowNum}>{r.seatCode}: {r.existingName} → {r.student?.name}</div>)}
+            {conflicts.length > 20 && <div>… inka {conflicts.length - 20}</div>}
+          </div>
+        </div>
+      )}
+      {vacates.length > 0 && (
+        <div className="mb-3">
+          <div className="text-sm font-bold text-amber-700 mb-1">Vacate avutharu ({vacates.length})</div>
+          <div className="text-xs text-slate-600">{vacates.slice(0, 20).map((r) => `${r.seatCode} (${r.existingName})`).join(', ')}{vacates.length > 20 ? '…' : ''}</div>
+        </div>
+      )}
+      {skipped.length > 0 && (
+        <div className="mb-3">
+          <div className="text-sm font-bold mb-1">Skipped rows ({skipped.length})</div>
+          <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
+            {skipped.slice(0, 20).map((r) => <div key={r.rowNum}>Row {r.rowNum} ({r.seatCode}): {r.reason}</div>)}
+            {skipped.length > 20 && <div>… inka {skipped.length - 20}</div>}
+          </div>
+        </div>
+      )}
+      {changes === 0 && <p className="text-sm text-slate-500 mb-3">Changes em levu — sheet ippudu unna seating tho same undi.</p>}
+      <div className="flex gap-2 pt-1">
+        <button className="btn-primary flex-1" disabled={changes === 0} onClick={confirm}>
+          Confirm — {changes} changes apply chey
+        </button>
+        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+      </div>
+    </Sheet>
   );
 }
 

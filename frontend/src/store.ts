@@ -16,6 +16,7 @@ export interface Student {
   joinedDate: string; // yyyy-mm-dd
   expiryDate: string; // yyyy-mm-dd
   shift?: Shift | 'full';
+  notes?: string;
 }
 
 export interface Seat {

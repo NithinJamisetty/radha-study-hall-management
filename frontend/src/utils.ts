@@ -1,5 +1,6 @@
 import { HallState, Seat, allStudents, getState, todayStr, update } from './store.ts';
 import { generateQrMatrix } from './qr.ts';
+import { buildXlsxBlob, buildImportPlan, applyImportPlan, parseCsvGrid } from './excel.ts';
 
 export const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
 
@@ -29,94 +30,17 @@ export function seatsCsv(s: HallState): string {
   return [head, ...rows, ...empty].join('\n');
 }
 
-/** Parse CSV rows (Seat,Name,Phone,Fee,FeeStatus...) and assign. Returns count assigned. */
+/** Parse CSV rows and assign via the same import plan as Excel upload. */
 export function importSeatsCsv(text: string): { assigned: number; skipped: number } {
-  const lines = text.split(/\r?\n/).filter((l) => l.trim());
-  let assigned = 0, skipped = 0;
-  const parse = (line: string) => {
-    const out: string[] = []; let cur = '', q = false;
-    for (let i = 0; i < line.length; i++) {
-      const c = line[i];
-      if (q && c === '"' && line[i + 1] === '"') { cur += '"'; i++; }
-      else if (c === '"') q = !q;
-      else if (c === ',' && !q) { out.push(cur); cur = ''; }
-      else cur += c;
-    }
-    out.push(cur); return out.map((x) => x.trim());
-  };
-  const header = parse(lines[0] || '').map((h) => h.toLowerCase());
-  const idx = (names: string[]) => header.findIndex((h) => names.some((n) => h.includes(n)));
-  const iSeat = Math.max(0, idx(['seat'])), iName = idx(['name', 'student']),
-    iPhone = idx(['phone', 'mobile']), iFee = idx(['fee', 'amount']),
-    iStatus = idx(['status', 'paid']);
-  update((d) => {
-    for (const line of lines.slice(1)) {
-      const c = parse(line);
-      const code = (c[iSeat] || '').toUpperCase().replace(/\s+/g, '');
-      const seat = d.seats.find((x) => x.code === code);
-      const name = iName >= 0 ? c[iName] : '';
-      if (!seat || !name) { skipped++; continue; }
-      const rec = {
-        name, phone: iPhone >= 0 ? c[iPhone] || undefined : undefined,
-        feeAmount: iFee >= 0 ? Number(String(c[iFee]).replace(/[^\d.]/g, '')) || 0 : 0,
-        feeStatus: (iStatus >= 0 && /paid/i.test(c[iStatus]) ? 'PAID' : 'PENDING') as 'PAID' | 'PENDING',
-        joinedDate: todayStr(),
-        expiryDate: new Date(Date.now() + 30 * 864e5).toISOString().slice(0, 10),
-      };
-      if (!seat.student) seat.student = rec;
-      else if (!seat.student2) seat.student2 = rec;
-      else { skipped++; continue; }
-      assigned++;
-    }
-  });
-  return { assigned, skipped };
+  const plan = buildImportPlan(parseCsvGrid(text), getState());
+  const r = applyImportPlan(plan);
+  return { assigned: r.assign + r.update + r.replace, skipped: plan.counts.skipped };
 }
 
-/* ---- minimal .xlsx writer (stored zip, same approach as v1) ---- */
-const CRC = (() => {
-  const t = new Uint32Array(256);
-  for (let i = 0; i < 256; i++) { let c = i; for (let k = 0; k < 8; k++) c = c & 1 ? 0xedb88320 ^ (c >>> 1) : c >>> 1; t[i] = c >>> 0; }
-  return t;
-})();
-function crc32(b: Uint8Array) { let c = 0xffffffff; for (const x of b) c = CRC[(c ^ x) & 0xff] ^ (c >>> 8); return (c ^ 0xffffffff) >>> 0; }
-function zipBlob(files: { name: string; content: string }[]): Blob {
-  const enc = new TextEncoder(); const parts: Uint8Array[] = []; const cd: Uint8Array[] = []; let off = 0;
-  for (const f of files) {
-    const name = enc.encode(f.name), data = enc.encode(f.content), crc = crc32(data);
-    const head = new DataView(new ArrayBuffer(30));
-    head.setUint32(0, 0x04034b50, true); head.setUint16(4, 20, true);
-    head.setUint32(14, crc, true); head.setUint32(18, data.length, true); head.setUint32(22, data.length, true);
-    head.setUint16(26, name.length, true);
-    parts.push(new Uint8Array(head.buffer), name, data);
-    const cen = new DataView(new ArrayBuffer(46));
-    cen.setUint32(0, 0x02014b50, true); cen.setUint16(4, 20, true); cen.setUint16(6, 20, true);
-    cen.setUint32(16, crc, true); cen.setUint32(20, data.length, true); cen.setUint32(24, data.length, true);
-    cen.setUint16(28, name.length, true); cen.setUint32(42, off, true);
-    cd.push(new Uint8Array(cen.buffer), name);
-    off += 30 + name.length + data.length;
-  }
-  const cdSize = cd.reduce((a, x) => a + x.length, 0);
-  const end = new DataView(new ArrayBuffer(22));
-  end.setUint32(0, 0x06054b50, true); end.setUint16(8, files.length, true); end.setUint16(10, files.length, true);
-  end.setUint32(12, cdSize, true); end.setUint32(16, off, true);
-  return new Blob([...parts, ...cd, new Uint8Array(end.buffer)] as BlobPart[],
-    { type: 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet' });
-}
-const xmlEsc = (t: string) => t.replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;');
 export function exportSeatsXlsx(s: HallState) {
   const rows = seatsCsv(s).split('\n').map((l) => l.split(','));
-  const sheet = `<?xml version="1.0" encoding="UTF-8"?><worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main"><sheetData>${
-    rows.map((r, i) => `<row r="${i + 1}">${r.map((c, j) =>
-      `<c r="${String.fromCharCode(65 + j)}${i + 1}" t="inlineStr"><is><t>${xmlEsc(c.replace(/^"|"$/g, ''))}</t></is></c>`).join('')}</row>`).join('')
-  }</sheetData></worksheet>`;
-  const blob = zipBlob([
-    { name: '[Content_Types].xml', content: '<?xml version="1.0"?><Types xmlns="http://schemas.openxmlformats.org/package/2006/content-types"><Default Extension="rels" ContentType="application/vnd.openxmlformats-package.relationships+xml"/><Default Extension="xml" ContentType="application/xml"/><Override PartName="/xl/workbook.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.sheet.main+xml"/><Override PartName="/xl/worksheets/sheet1.xml" ContentType="application/vnd.openxmlformats-officedocument.spreadsheetml.worksheet+xml"/></Types>' },
-    { name: '_rels/.rels', content: '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/officeDocument" Target="xl/workbook.xml"/></Relationships>' },
-    { name: 'xl/workbook.xml', content: '<?xml version="1.0"?><workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships"><sheets><sheet name="Seats" sheetId="1" r:id="rId1"/></sheets></workbook>' },
-    { name: 'xl/_rels/workbook.xml.rels', content: '<?xml version="1.0"?><Relationships xmlns="http://schemas.openxmlformats.org/package/2006/relationships"><Relationship Id="rId1" Type="http://schemas.openxmlformats.org/officeDocument/2006/relationships/worksheet" Target="worksheets/sheet1.xml"/></Relationships>' },
-    { name: 'xl/worksheets/sheet1.xml', content: sheet },
-  ]);
-  download(`radha-seating-${todayStr()}.xlsx`, blob);
+  download(`radha-seating-${todayStr()}.xlsx`,
+    buildXlsxBlob([{ name: 'Seats', rows, widths: [10, 10, 7, 24, 15, 10, 9, 12, 13, 13] }]));
 }
 
 /* ---- QR (UPI / seat) as inline SVG string ---- */

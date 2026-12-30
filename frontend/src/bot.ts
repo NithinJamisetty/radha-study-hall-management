@@ -149,10 +149,18 @@ export function handleLocally(rawText: string): BotReply | null {
     };
   }
 
+  // Excel bulk upload help
+  if (/(excel|sheet upload|bulk)/.test(lower)) {
+    return {
+      reply: `Seating page ki vellu${name(s)} 📊 Akkada "Template download" chesi, peru lu fill chesi, "Excel upload" chey. Preview chupisthundi — confirm cheste seating motham okesari update avuthundi. Name empty unte aa seat vacate avuthundi.`,
+      changed: false,
+    };
+  }
+
   // Capabilities
   if (/(what can you do|em cheyagalaru|emi cheyagalaru|help)/.test(lower)) {
     return {
-      reply: `Cheppu${name(s)}, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance record chestha\n• Seat assign, vacate chestha\n• Repairs, waitlist, expenses log chestha, notices draft chestha\n• Nuvvu cheppina peru mariyu rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`,
+      reply: `Cheppu${name(s)}, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance record chestha\n• Seat assign, vacate chestha — bulk ga kavali ante Seating page lo Excel upload chey, motham okesari update avuthundi\n• Repairs, waitlist, expenses log chestha, notices draft chestha\n• Nuvvu cheppina peru mariyu rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`,
       changed: false,
     };
   }

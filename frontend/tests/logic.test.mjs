@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -257,6 +257,104 @@ check('v2 store upgrade to v3', () => {
   let rejected = false;
   try { await auth.loginStandalone('wrong-password', await totp(), true); } catch { rejected = true; }
   check('v1 vault: wrong password rejected', () => assert.equal(rejected, true));
+}
+
+
+// Excel bulk seating upload
+{
+  store.__resetStore();
+  let st = store.getState();
+  // seed two occupants: AC-01 Kavya, NA-01 Sneha
+  store.update((d) => {
+    const mk = (name, fee) => ({ name, feeAmount: fee, feeStatus: 'PENDING', joinedDate: '2026-12-01', expiryDate: '2027-01-01' });
+    d.seats.find((x) => x.code === 'AC-01').student = mk('Kavya', 1500);
+    d.seats.find((x) => x.code === 'NA-01').student = mk('Sneha', 1000);
+  });
+  st = store.getState();
+
+  // template: header + 100 seats prefilled, current occupants included
+  const sheets = excel.templateSheets(st);
+  check('template has 100 seat rows + example sheet', () => {
+    assert.equal(sheets[0].name, 'Seating');
+    assert.equal(sheets[0].rows.length, 101);
+    assert.deepEqual(sheets[0].rows[0], excel.TEMPLATE_HEADERS);
+    assert.equal(sheets[0].rows[1][0], 'AC-01');
+    assert.equal(sheets[0].rows[1][3], 'Kavya');
+    assert.equal(sheets[0].rows[100][0], 'NA-45');
+    assert.equal(sheets[1].name, 'Example');
+  });
+
+  // build an upload sheet: update Kavya (paid), replace NA-01 Sneha->Priya,
+  // new AC-02, vacate AC-03 (empty name, was empty=unchanged), plain number+zone NA 2,
+  // bad seat, plain number without zone
+  const upload = [
+    excel.TEMPLATE_HEADERS,
+    ['AC-01', 'AC', 1, 'Kavya', '9876543210', 1500, 'PAID', '01/12/2026', '01/01/2027', 'full', 'UPSC'],
+    ['NA-01', 'Non-AC', 1, 'Priya', '', 1000, 'PENDING', '', '', 'evening', ''],
+    ['AC-02', 'AC', 1, 'Ravi Kumar', '9123456780', 1500, 'PAID', '2026-12-15', '2027-01-15', 'morning', ''],
+    ['AC-03', 'AC', 1, '', '', '', '', '', '', '', ''],
+    ['2', 'Non-AC', 1, 'Anitha', '', '', '', '', '', '', ''],
+    ['AC-99', 'AC', 1, 'Ghost', '', '', '', '', '', '', ''],
+    ['5', '', 1, 'NoZone', '', '', '', '', '', '', ''],
+  ];
+  const bytes = excel.buildXlsxBytes([{ name: 'Seating', rows: upload }]);
+  const grid = await excel.parseXlsxGrid(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  check('xlsx parse round-trips cells', () => {
+    assert.equal(grid[1][0], 'AC-01');
+    assert.equal(grid[1][3], 'Kavya');
+    assert.equal(grid[3][3], 'Ravi Kumar');
+  });
+  const plan = excel.buildImportPlan(grid, store.getState());
+  check('import plan counts: assign/update/replace/unchanged/skipped', () => {
+    assert.equal(plan.counts.assign, 2);      // AC-02 Ravi, NA-02 Anitha (plain number + zone)
+    assert.equal(plan.counts.update, 1);      // Kavya same person
+    assert.equal(plan.counts.replace, 1);     // NA-01 conflict Sneha -> Priya
+    assert.equal(plan.counts.unchanged, 1);   // AC-03 already empty
+    assert.equal(plan.counts.skipped, 2);     // AC-99, plain number no zone
+    const conflict = plan.rows.find((r) => r.action === 'replace');
+    assert.equal(conflict.existingName, 'Sneha');
+    assert.equal(conflict.student.name, 'Priya');
+  });
+  const summary = excel.applyImportPlan(plan);
+  check('apply import updates store in one go', () => {
+    assert.deepEqual(summary, { assign: 2, update: 1, replace: 1, vacate: 0 });
+    const after = store.getState();
+    assert.equal(store.findSeat(after, 'AC-01').student.feeStatus, 'PAID');
+    assert.equal(store.findSeat(after, 'AC-01').student.notes, 'UPSC');
+    assert.equal(store.findSeat(after, 'NA-01').student.name, 'Priya');
+    assert.equal(store.findSeat(after, 'AC-02').student.name, 'Ravi Kumar');
+    assert.equal(store.findSeat(after, 'NA-02').student.name, 'Anitha');
+    assert.equal(store.findSeat(after, 'NA-02').student.feeAmount, 1000); // zone default
+  });
+
+  // vacate-on-empty: sheet row present, name blank
+  const vacPlan = excel.buildImportPlan(
+    [excel.TEMPLATE_HEADERS, ['AC-02', 'AC', 1, '', '', '', '', '', '', '', '']],
+    store.getState());
+  check('empty name vacates occupied seat', () => {
+    assert.equal(vacPlan.counts.vacate, 1);
+    assert.equal(vacPlan.rows[0].existingName, 'Ravi Kumar');
+    excel.applyImportPlan(vacPlan);
+    assert.equal(store.findSeat(store.getState(), 'AC-02').student, null);
+  });
+
+  // template file itself parses back and is a no-op plan
+  const tplBytes = excel.buildXlsxBytes(excel.templateSheets(store.getState()));
+  const tplGrid = await excel.parseXlsxGrid(tplBytes.buffer.slice(tplBytes.byteOffset, tplBytes.byteOffset + tplBytes.byteLength));
+  const tplPlan = excel.buildImportPlan(tplGrid, store.getState());
+  check('template re-upload is unchanged/no-op', () => {
+    assert.equal(tplPlan.counts.assign + tplPlan.counts.replace + tplPlan.counts.vacate, 0);
+    assert.equal(tplPlan.counts.skipped, 0);
+  });
+
+  // CSV path shares the same plan logic
+  const csvPlan = excel.buildImportPlan(
+    excel.parseCsvGrid('Seat,Name,Fee,Fee Status\nAC-10,Meena,1500,PAID\n'),
+    store.getState());
+  check('csv import plan works', () => {
+    assert.equal(csvPlan.counts.assign, 1);
+    assert.equal(csvPlan.rows[0].student.name, 'Meena');
+  });
 }
 
 
