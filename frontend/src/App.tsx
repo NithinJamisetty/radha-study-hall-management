@@ -581,9 +581,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
     <div className="space-y-4 sm:space-y-5">
       {/* interactive 3D-world room: tap deepuu, laptop, desk, shelf… */}
       <div className="rise">
-        <HallWorld go={go}
-          occupancy={`${st.occupied}/${st.totalSeats} seats filled · ${pct}%`}
-          todayFees={`${inr(st.todayFees.total)} collected today`} />
+        <HallWorld go={go} />
       </div>
       {/* hero band */}
       <div className="hero-grad hero-emerald hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">

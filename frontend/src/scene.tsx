@@ -9,11 +9,9 @@ import { WORLD_HOTSPOTS, WorldTab } from './world.ts';
  * papers reports, toolbox repairs, notice board studio, door settings.
  * Pure SVG/CSS, parallax drift, reduced-motion handled in index.css.
  */
-export function HallWorld({ go, compact = false, occupancy, todayFees }: {
+export function HallWorld({ go, compact = false }: {
   go?: (t: WorldTab) => void;
   compact?: boolean;
-  occupancy?: string;
-  todayFees?: string;
 }) {
   return (
     <div className={`world-room ${compact ? 'world-room-compact' : ''}`}>
@@ -263,12 +261,6 @@ export function HallWorld({ go, compact = false, occupancy, todayFees }: {
         </button>
       ))}
 
-      {(occupancy || todayFees) && (
-        <div className="world-room-stats" aria-label="Live hall numbers">
-          {occupancy && <span>{occupancy}</span>}
-          {todayFees && <span>{todayFees}</span>}
-        </div>
-      )}
     </div>
   );
 }

@@ -1149,6 +1149,9 @@ check('data attachment: csv context + seating import detection', () => {
     assert.doesNotMatch(app, /Room shortcuts/); // no name chips row under the scene
     assert.doesNotMatch(app, /WORLD_HOTSPOTS\.map/);
     assert.doesNotMatch(app, /Tap deepuu on the table/); // no hint line listing names
+    assert.doesNotMatch(scene, /world-room-stats/); // no stats overlay pill on the scene
+    assert.doesNotMatch(css, /world-room-stats/);
+    assert.doesNotMatch(app, /occupancy=\{|todayFees=\{/); // stats live in hero/cards below
   });
   check('mobile: slim bottom nav, sticky seat Save, 5 big seat tiles per row', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
