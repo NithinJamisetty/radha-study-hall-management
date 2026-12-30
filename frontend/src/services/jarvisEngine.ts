@@ -487,7 +487,7 @@ ${noticeBody}
 ${formattedNotice}
 \`\`\`
 
-💡 *Tap the copy button or say "Send to WhatsApp" to broadcast this to your students!*`,
+Copy button tho WhatsApp lo paste cheyachu. Edaina marchala?`,
     intent: 'NOTICE_DRAFT',
     isCorrection: false,
     extracted: {},

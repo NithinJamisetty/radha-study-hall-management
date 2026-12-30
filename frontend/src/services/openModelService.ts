@@ -124,7 +124,8 @@ export async function fetchOpenAiModelResponse(
     let storedChat = '';
     try { storedChat = localStorage.getItem('radha_jarvis_chat_history_v1') || ''; } catch {}
     const said = [...history.filter(h => h.role === 'user').map(h => h.text), trimmed, storedChat].join('\n');
-    const nameHits = [...said.matchAll(/na peru\s+([A-Za-z]{3,20})(?!\s*(?:enti|kaadhu|kadu))/gi)];
+    const nameHits = [...said.matchAll(/na peru\s+([A-Za-z]{3,20})(?!\s*(?:enti|kaadhu|kadu))/gi),
+      ...said.matchAll(/\b([A-Za-z]{3,20})\s*,\s*nithinu+\s*(?:kaadhu|kadu)/gi)];
     const lastName = nameHits.length ? nameHits[nameHits.length - 1][1] : null;
     if (lastName && !/^(enti|emiti)$/i.test(lastName)) {
       const pretty = lastName.charAt(0).toUpperCase() + lastName.slice(1).toLowerCase();
