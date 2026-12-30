@@ -573,6 +573,10 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     assert.equal(st.source, 'server');
     const info = await auth.getSetupInfo();
     assert.ok(info.manualKey);
+    // Same-phone setup: otpauth link labelled deepu / Radha Study Hall.
+    assert.equal(info.username, 'deepu');
+    assert.ok(info.otpauthUri.startsWith('otpauth://totp/Radha%20Study%20Hall:deepu?'));
+    assert.ok(info.otpauthUri.includes('issuer=Radha%20Study%20Hall'));
     await auth.completeSetup('new-password-1', totpNow(info.manualKey));
     assert.equal(setupPosted.totpSecret, info.manualKey);
     assert.ok(setupPosted.passwordSaltB64 && setupPosted.passwordHashB64);

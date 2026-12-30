@@ -165,9 +165,10 @@ export function getStandaloneSetupInfo() {
     throw new Error('Setup already completed.');
   }
   const issuer = encodeURIComponent('Radha Study Hall');
-  const account = encodeURIComponent(cfg.username);
+  // Account label shown in Google Authenticator (user asked for "deepu").
+  const account = encodeURIComponent('deepu');
   return {
-    username: cfg.username,
+    username: 'deepu',
     manualKey: cfg.totpSecret,
     otpauthUri: `otpauth://totp/${issuer}:${account}?secret=${cfg.totpSecret}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`
   };

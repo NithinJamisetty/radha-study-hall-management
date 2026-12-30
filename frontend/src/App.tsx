@@ -547,20 +547,34 @@ function Unlock({ status, hallName, onUnlocked }: {
               ) : setupInfo ? (
                 <>
                   <ol className="text-[13px] text-slate-700 space-y-1.5 list-none">
-                    <li className="flex gap-2"><b className="text-pine-700">1.</b> Open Google Authenticator and tap <b>+</b></li>
-                    <li className="flex gap-2"><b className="text-pine-700">2.</b> Scan this QR code{setupInfo.username ? <> for <b>{setupInfo.username}</b></> : null}</li>
-                    <li className="flex gap-2"><b className="text-pine-700">3.</b> Enter the 6-digit code it shows, below</li>
+                    <li className="flex gap-2"><b className="text-pine-700">1.</b> Tap the big button below — Google Authenticator opens and adds <b>deepu</b> for you. No QR scanning needed on this phone.</li>
+                    <li className="flex gap-2"><b className="text-pine-700">2.</b> Come back here and set your password below.</li>
+                    <li className="flex gap-2"><b className="text-pine-700">3.</b> Enter the 6-digit code Authenticator shows for <b>deepu</b>, then tap Set up.</li>
                   </ol>
-                  <div className="flex flex-col sm:flex-row items-center gap-4 mt-3">
-                    <div className="bg-white rounded-2xl p-2.5 shadow-soft shrink-0"
-                      dangerouslySetInnerHTML={{ __html: qrSvg(setupInfo.otpauthUri, 132) }} />
-                    <div className="min-w-0 text-center sm:text-left">
-                      <div className="label !mb-1">Or enter this key manually</div>
-                      <div className="font-mono font-bold text-[13px] break-all text-pine-900">{setupInfo.manualKey}</div>
-                      <button type="button" className="chip mt-2.5" onClick={() => copyText(setupInfo.manualKey, 'Setup key copied')}>
-                        <Copy className="w-3.5 h-3.5" /> Copy key
-                      </button>
-                    </div>
+                  <a href={setupInfo.otpauthUri}
+                    className="btn-primary w-full !min-h-[56px] !text-[16px] !rounded-2xl mt-3.5 flex items-center justify-center gap-2 no-underline">
+                    <KeyRound className="w-5 h-5" /> Add to Google Authenticator
+                  </a>
+                  <p className="text-xs text-slate-500 text-center mt-2">
+                    Button not opening Authenticator? Use the manual key below.
+                  </p>
+                  <div className="mt-3 rounded-2xl bg-white/70 border border-pine-800/10 p-3.5">
+                    <div className="label !mb-1">Manual setup key</div>
+                    <div className="font-mono font-bold text-[14px] break-all text-pine-900 select-all">{setupInfo.manualKey}</div>
+                    <button type="button" className="chip mt-2.5 !min-h-[40px]" onClick={() => copyText(setupInfo.manualKey, 'Setup key copied')}>
+                      <Copy className="w-4 h-4" /> Copy key
+                    </button>
+                    <ol className="text-[12.5px] text-slate-600 space-y-1 list-none mt-3">
+                      <li>1. Open Google Authenticator and tap <b>+</b></li>
+                      <li>2. Tap <b>Enter a setup key</b></li>
+                      <li>3. Account name: <b>deepu</b> · paste the key above</li>
+                      <li>4. Choose <b>Time-based</b>, then tap Add</li>
+                    </ol>
+                  </div>
+                  <div className="flex flex-col items-center gap-2 mt-4">
+                    <div className="bg-white rounded-2xl p-3 shadow-soft shrink-0"
+                      dangerouslySetInnerHTML={{ __html: qrSvg(setupInfo.otpauthUri, 188) }} />
+                    <p className="text-xs text-slate-500 text-center">Using another phone? Scan this QR with Google Authenticator there.</p>
                   </div>
                 </>
               ) : (
