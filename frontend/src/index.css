@@ -516,13 +516,12 @@ body.keyboard-open .mobile-bottom-nav { display: none !important; }
 body.keyboard-open .chat-chips { display: none !important; }
 body.keyboard-open .chat-hero { padding-top: .5rem; padding-bottom: .5rem; margin-bottom: .5rem; }
 
-/* Chat tab: body itself never scrolls, so iOS has nothing to shove upward
-   when the keyboard opens; only the messages area scrolls. */
+/* Chat tab: NO position:fixed body lock — on iOS Safari that breaks with
+   the keyboard (blank screen, composer stuck at the top). The chat
+   container is a normal-flow flex column sized to the viewport instead;
+   only the messages area scrolls. */
 @media (max-width: 1023px) {
-  body.chat-tab {
-    position: fixed; inset: 0; width: 100%;
-    overflow: hidden; overscroll-behavior: none;
-  }
+  body.chat-tab { overscroll-behavior: none; }
 }
 
 /* Chat page fits the *visual* viewport exactly (--vvh is kept in sync with
@@ -532,7 +531,9 @@ body.keyboard-open .chat-hero { padding-top: .5rem; padding-bottom: .5rem; margi
    the keyboard when it is open; only the messages area scrolls. */
 .chat-page {
   display: flex; flex-direction: column;
-  height: calc(var(--vvh, 100dvh) - 80px - env(safe-area-inset-top));
+  /* 100dvh layout, shrunk only by a sane clamped --vvh (see viewport.ts);
+     max() guarantees the container can never collapse to a blank strip. */
+  height: max(320px, calc(min(100dvh, var(--vvh, 100dvh)) - 80px - env(safe-area-inset-top)));
   padding-bottom: calc(62px + env(safe-area-inset-bottom));
   overscroll-behavior: contain;
 }

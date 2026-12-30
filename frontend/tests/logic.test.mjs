@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth, excel, attach, sync, utils, world } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel, attach, sync, utils, world, notifications, viewport } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -1184,7 +1184,7 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs.readFileSync('src/index.css', 'utf8');
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
-    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(var\(--vvh, 100dvh\) - 80px - env\(safe-area-inset-top\)\);/); // visual viewport, shrinks above iOS keyboard
+    assert.match(css, /\.chat-page \{[\s\S]*?height: max\(320px, calc\(min\(100dvh, var\(--vvh, 100dvh\)\) - 80px/); // clamped visual viewport, never collapses
     assert.match(css, /padding-bottom: calc\(62px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
     assert.match(app, /chat-bg flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
@@ -1216,7 +1216,8 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /chat-composer flex gap-2/);
     // body scroll locked on chat tab: no page shove-up on keyboard open
     assert.match(app, /classList\.toggle\('chat-tab'/);
-    assert.match(css, /body\.chat-tab \{[\s\S]*?position: fixed;[\s\S]*?overflow: hidden; overscroll-behavior: none;/);
+    assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/); // fixed body lock blanked iOS chat
+    assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; \}/);
     // composer controls stay compact 44px on mobile
     assert.match(app, /w-\[44px\] h-\[44px\] sm:w-\[54px\]/);
   });
@@ -1245,5 +1246,104 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /max-w-\[82%\] sm:max-w-\[68%\] min-w-0[^"]*text-\[15px\]/);
     assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?body \{ font-size: 15px; \}/);
   });
+
+  /* ---- notifications + iOS chat viewport ---- */
+  const serverNotif = await import('../netlify/functions/lib/notifications.mjs');
+  const sampleState = () => {
+    const st = store.emptyState();
+    const today = '2026-12-31';
+    st.seats[0].student = { name: 'Kavya', feeAmount: 1500, feeStatus: 'PENDING', joinedDate: '2026-12-01', expiryDate: '2026-12-30' };
+    st.seats[1].student = { name: 'Ravi', feeAmount: 1500, feeStatus: 'PAID', joinedDate: '2026-12-01', expiryDate: '2027-01-02' };
+    st.fees = [{ id: 'f1', date: today, studentName: 'Ravi', amount: 1500 }];
+    st.attendance = [{ date: today, morning: 20, afternoon: 15, evening: 0 }];
+    st.repairs = [{ id: 'r1', title: 'AC not cooling', detail: 'x', location: 'AC hall', status: 'OPEN', createdAt: '2026-12-27T10:00:00.000Z' }];
+    st.waitlist = [{ id: 'w1', name: 'Sneha', preferredZone: 'ANY', preferredShift: 'full', createdAt: today }];
+    return st;
+  };
+  // IST 07:30 on 2026-12-31 == 02:00 UTC
+  const ist = (hhmm) => new Date(`2026-12-31T${hhmm}:00.000Z`);
+  check('notifications: good morning message uses live counts, English', () => {
+    const m = notifications.buildNotification('goodMorning', sampleState(), '2026-12-31');
+    assert.match(m.title, /Good morning/);
+    assert.match(m.body, /2 students expected today/);
+    assert.match(m.body, /1 fee due/);
+    assert.match(m.body, /1 membership expiring soon/);
+    assert.equal(m.url, '/?tab=home');
+  });
+  check('notifications: event slots fire only when condition holds', () => {
+    const st = sampleState();
+    assert.match(notifications.buildNotification('feeOverdue', st, '2026-12-31').body, /Kavya/);
+    assert.match(notifications.buildNotification('expiringSoon', st, '2026-12-31').body, /Ravi/);
+    assert.match(notifications.buildNotification('repairStale', st, '2026-12-31').body, /AC not cooling/);
+    assert.match(notifications.buildNotification('waitlistWaiting', st, '2026-12-31').body, /1 student is on the waitlist/);
+    assert.equal(notifications.buildNotification('hallFull', st, '2026-12-31'), null);
+    const empty = store.emptyState();
+    assert.equal(notifications.buildNotification('feeOverdue', empty, '2026-12-31'), null);
+    assert.match(notifications.buildNotification('waterMorning', empty, '2026-12-31').body, /drink water/);
+    assert.match(notifications.buildNotification('afternoonCheck', st, '2026-12-31').body, /20 students have come in/);
+    assert.match(notifications.buildNotification('dayWrapUp', st, '2026-12-31').body, /Collected ₹1,500 today/);
+  });
+  check('notifications: due logic, dedupe, master/slot toggles', () => {
+    const st = sampleState();
+    const due = notifications.dueNotifications(st, ist('02:00')); // 07:30 IST
+    assert.deepEqual(due.map((d) => d.id), ['goodMorning']);
+    const sent = new Set(['2026-12-31:goodMorning']);
+    assert.equal(notifications.dueNotifications(st, ist('02:00'), sent).length, 0);
+    // too early / catch-up window passed
+    assert.equal(notifications.dueNotifications(st, ist('01:00')).length, 0); // 06:30 IST
+    assert.equal(notifications.dueNotifications(st, ist('05:00')).filter((d) => d.id === 'goodMorning').length, 0); // 10:30 IST, stale
+    // master off, slot off, custom time
+    st.settings.notifications = { enabled: false, slots: {} };
+    assert.equal(notifications.dueNotifications(st, ist('02:00')).length, 0);
+    st.settings.notifications = { enabled: true, slots: { goodMorning: { enabled: false, time: '07:30' } } };
+    assert.equal(notifications.dueNotifications(st, ist('02:00')).length, 0);
+    st.settings.notifications = { enabled: true, slots: { goodMorning: { enabled: true, time: '08:15' } } };
+    assert.deepEqual(notifications.dueNotifications(st, ist('02:45')).map((d) => d.id), ['goodMorning']); // 08:15 IST
+  });
+  check('notifications: quiet hours 10PM-7AM, report exempt', () => {
+    assert.equal(notifications.inQuietHours(23 * 60), true);
+    assert.equal(notifications.inQuietHours(6 * 60 + 30), true);
+    assert.equal(notifications.inQuietHours(7 * 60), false);
+    assert.equal(notifications.inQuietHours(21 * 60, 'dailyReport'), false);
+    const st = sampleState();
+    // 21:00 IST == 15:30 UTC: daily report due; 23:00 IST: nothing
+    assert.deepEqual(notifications.dueNotifications(st, ist('15:30')).map((d) => d.id), ['dayWrapUp', 'dailyReport']); // 21:00 IST, wrap-up in catch-up
+    assert.equal(notifications.dueNotifications(st, ist('17:30')).length, 0);
+    // report follows settings time/enabled
+    st.settings.reportEnabled = false;
+    assert.deepEqual(notifications.dueNotifications(st, ist('15:30')).map((d) => d.id), ['dayWrapUp']);
+  });
+  check('notifications: server cron logic matches client', () => {
+    const st = sampleState();
+    assert.deepEqual(serverNotif.dueNotifications(st, ist('02:00')).map((d) => d.id), ['goodMorning']);
+    assert.match(serverNotif.buildNotification('goodMorning', st, '2026-12-31').body, /2 students expected/);
+    assert.equal(serverNotif.dueNotifications(st, ist('17:30')).length, 0); // quiet
+    const fs3 = fs2;
+    const cron = fs3.readFileSync('netlify/functions/push-cron.mjs', 'utf8');
+    assert.match(cron, /schedule: '0,30 \* \* \* \*'/);
+    assert.match(cron, /sync_state_v1/);
+    assert.match(cron, /notif_sent_v1/);
+    const app = fs3.readFileSync('src/App.tsx', 'utf8');
+    assert.match(app, /startNotificationScheduler\(getState\)/);
+    assert.match(app, /Send test notification/);
+    assert.match(app, /NOTIF_DEFS\.map/);
+    const sw = fs3.readFileSync('public/sw.js', 'utf8');
+    assert.match(sw, /notification\.data/);
+    assert.match(sw, /openWindow\(target\)/);
+  });
+  check('viewport: vvh clamp never collapses chat', () => {
+    assert.equal(viewport.clampVisualViewportHeight(500, 800), 500);
+    assert.equal(viewport.clampVisualViewportHeight(120, 800), 800); // garbage tiny -> fallback
+    assert.equal(viewport.clampVisualViewportHeight(null, 800), 800);
+    assert.equal(viewport.clampVisualViewportHeight(undefined, 800), 800);
+    assert.equal(viewport.clampVisualViewportHeight(900, 800), 800); // never above layout
+    assert.equal(viewport.clampVisualViewportHeight(300, 800), 300);
+    const app = fs2.readFileSync('src/App.tsx', 'utf8');
+    assert.match(app, /clampVisualViewportHeight\(vv \? vv\.height : null, window\.innerHeight\)/);
+    assert.match(app, /onFocus=\{\(\) => window\.setTimeout/); // scroll to bottom after keyboard
+    const css = fs2.readFileSync('src/index.css', 'utf8');
+    assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/);
+  });
+
 
 console.log(`\nAll ${passed} checks passed.`);

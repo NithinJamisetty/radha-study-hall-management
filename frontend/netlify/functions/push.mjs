@@ -77,16 +77,17 @@ export default async (req) => {
         await new Promise((r) => setTimeout(r, delayMs));
       }
 
-      const seats = await readCloudDoc('seats_v1', null);
-      let statusLine = 'Radha Study Hall live background alert verified.';
-      if (Array.isArray(seats)) {
-        const occupied = seats.filter((s) => s.status === 'OCCUPIED');
-        const pending = occupied.filter((s) => s.occupant?.feeStatus === 'PENDING').length;
-        statusLine = `${occupied.length}/100 seats occupied • ${100 - occupied.length} empty • ${pending} pending fees.`;
+      const syncDoc = await readCloudDoc('sync_state_v1', null);
+      const seats = syncDoc?.state?.seats;
+      let statusLine = 'Notifications are working. You will get study hall reminders here.';
+      if (Array.isArray(seats) && seats.length) {
+        const occupied = seats.filter((x) => x.student);
+        const pending = occupied.filter((x) => x.student?.feeStatus === 'PENDING').length;
+        statusLine = `${occupied.length} of ${seats.length} seats taken, ${seats.length - occupied.length} empty, ${pending} fees pending.`;
       }
 
       const result = await sendPushToSubscribers({
-        title: body?.title || '🔔 Radha Study Hall Push Active',
+        title: body?.title || 'Radha Study Hall',
         body: body?.body || statusLine,
         url: '/',
         tag: body?.tag || 'radha-push-test'

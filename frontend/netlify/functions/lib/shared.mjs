@@ -236,7 +236,7 @@ export async function sendPushToSubscribers(payload) {
   }
 
   const keys = await getOrCreateVapidKeys();
-  webpush.setVapidDetails('mailto:admin@radhastudyhall.app', keys.publicKey, keys.privateKey);
+  webpush.setVapidDetails(process.env.VAPID_SUBJECT || 'mailto:admin@radhastudyhall.app', keys.publicKey, keys.privateKey);
 
   const validSubs = [];
   let sent = 0;
@@ -267,34 +267,3 @@ export async function sendPushToSubscribers(payload) {
   }
   return { sent, failed, total: validSubs.length };
 }
-
-export const HOURLY_IST_MESSAGES = {
-  6: {
-    title: '☀️ Radha Study Hall: Morning Shift Begins (06:00)',
-    body: 'Study hall doors open. Check AC (55) & Non-AC (45) zones and drinking water.'
-  },
-  9: {
-    title: '📝 Admissions & Fee Check (09:00)',
-    body: 'Morning peak enquiry & fee renewal check ready in Radha Study Hall.'
-  },
-  12: {
-    title: '🔄 Afternoon Shift Begins (12:00)',
-    body: 'Afternoon shift commences. Review available seats & cabin turnout.'
-  },
-  15: {
-    title: '⚡ Power & AC Efficiency Check (15:00)',
-    body: 'Verify AC temperature (24°C) and inverter battery backup.'
-  },
-  17: {
-    title: '🌆 Peak Evening Shift (17:00)',
-    body: 'Evening shift active. Check free chairs for walk-in students.'
-  },
-  20: {
-    title: '📊 8:00 PM Daily Report Ready! (20:00)',
-    body: 'Today’s Radha Study Hall summary is ready. Open app to dispatch to WhatsApp before 8:15 PM.'
-  },
-  22: {
-    title: '🔐 Closing Security Check (22:00)',
-    body: 'Inspect exit doors, turn off empty row lights, and complete daily checklist.'
-  }
-};

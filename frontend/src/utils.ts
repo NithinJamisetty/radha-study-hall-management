@@ -112,7 +112,7 @@ export async function requestNotifications(): Promise<string> {
   }
   const perm = await Notification.requestPermission();
   if (perm !== 'granted') throw new Error('Notification permission was not granted — please allow it in browser settings');
-  await showNotification('Radha Study Hall', 'Notifications are on ✓ You will get the daily 9 PM report reminder.');
+  await showNotification('Radha Study Hall', 'Notifications are on. You will get study hall reminders through the day.');
   // also try push subscription for closed-app alerts (best effort)
   try { await enablePush(); } catch { /* local notifications still work */ }
   return 'Notifications are on ✓';

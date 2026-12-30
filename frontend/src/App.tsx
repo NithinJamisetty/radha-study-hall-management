@@ -22,7 +22,11 @@ import {
 import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
 import { PreparedAttachment, planSummary, prepareAttachment } from './attach.ts';
 import { SyncStatus, startSync } from './sync.ts';
+import {
+  NOTIF_DEFS, normalizeNotificationPrefs, startNotificationScheduler,
+} from './notifications.ts';
 import { HallWorld } from './scene.tsx';
+import { clampVisualViewportHeight } from './viewport.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
@@ -45,10 +49,10 @@ function useKeyboardViewport() {
     const mobile = () => window.matchMedia('(max-width: 1023px)').matches;
     let focused = false;
     const update = () => {
-      const height = vv ? vv.height : window.innerHeight;
+      const height = clampVisualViewportHeight(vv ? vv.height : null, window.innerHeight);
       document.documentElement.style.setProperty('--vvh', `${height}px`);
       document.documentElement.style.setProperty('--vv-offset-top', `${vv ? vv.offsetTop : 0}px`);
-      const shrunk = window.innerHeight - height > 150;
+      const shrunk = vv ? window.innerHeight - vv.height > 150 : false;
       document.body.classList.toggle('keyboard-open', mobile() && (focused || shrunk));
     };
     const onFocusIn = (e: FocusEvent) => { if (editable(e.target)) { focused = true; update(); } };
@@ -2053,7 +2057,11 @@ function Chat({ s }: { s: HallState }) {
         </button>
         <input className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
           placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
-          value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu" />
+          value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu"
+          onFocus={() => window.setTimeout(() => {
+            const el = messagesRef.current;
+            if (el) el.scrollTop = el.scrollHeight;
+          }, 300)} />
         <button className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
@@ -2532,7 +2540,37 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
     catch (e: any) { toast(e?.message || 'Could not lock the app. Please try again.'); }
     finally { setLocking(false); }
   }
+  const [, setPermTick] = useState(0);
   const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
+  const notifPrefs = normalizeNotificationPrefs(cfg.notifications);
+  const setNotifPrefs = (prefs: typeof notifPrefs) => setCfg({ ...cfg, notifications: prefs });
+  const setSlot = (id: string, patch: Partial<{ enabled: boolean; time: string }>) =>
+    setNotifPrefs({
+      ...notifPrefs,
+      slots: { ...notifPrefs.slots, [id]: { ...notifPrefs.slots[id], ...patch } },
+    });
+  const sendTestNotification = async (): Promise<string> => {
+    if (typeof Notification === 'undefined') throw new Error('Notifications are not supported in this browser');
+    if (Notification.permission !== 'granted') {
+      await requestNotifications();
+      setPermTick((n) => n + 1);
+    }
+    await showNotification('Radha Study Hall',
+      'Test notification — your study hall reminders are working.');
+    // Also verify the closed-app push path (best effort).
+    try {
+      const res = await fetch('/.netlify/functions/push/test', {
+        method: 'POST', credentials: 'include',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ title: 'Radha Study Hall' }),
+      });
+      if (res.ok) {
+        const data = await res.json().catch(() => ({}));
+        if (data.sent > 0) return 'Test sent — check your notifications';
+      }
+    } catch { /* local test already shown */ }
+    return 'Test shown on this device. Tap Turn on above for closed-app alerts.';
+  };
   return (
     <div className="space-y-4 sm:space-y-5 max-w-3xl">
       <PageTitle eyebrow="Make it yours" title="Settings" sub="Hall details, the daily report, notifications and your data" />
@@ -2582,41 +2620,73 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
       </div>
 
       <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '70ms' }}>
-        <CardHead icon={AlarmClock} title="Daily report & notifications" sub="A gentle nudge every evening, right on time" />
-        <SettingRow icon={CalendarClock} title="Daily report reminder"
-          sub={`A banner and notification when the report is ready at ${cfg.reportTime}.`}
-          right={<Switch checked={cfg.reportEnabled} label="Daily report reminder"
-            onChange={(v) => setCfg({ ...cfg, reportEnabled: v })} />} />
-        <SettingRow icon={Clock} title="Report time" sub="When the daily report becomes ready."
-          right={(
-            <input type="time" aria-label="Report time" className="input !w-auto shrink-0" value={cfg.reportTime}
-              onChange={(e) => setCfg({ ...cfg, reportTime: e.target.value || '21:00' })} />
-          )} />
-        <SettingRow icon={Bell} title="Notifications"
+        <CardHead icon={Bell} title="Notifications" sub="Study hall reminders through the day, in English" />
+        <SettingRow icon={Bell} title="All notifications"
+          sub="Good morning briefing, attendance, water breaks, fees, repairs and the daily report. Quiet hours 10 PM to 7 AM."
+          right={<Switch checked={notifPrefs.enabled} label="All notifications"
+            onChange={(v) => setNotifPrefs({ ...notifPrefs, enabled: v })} />} />
+        <SettingRow icon={ShieldCheck} title="Phone notifications"
           sub={permission === 'granted'
-            ? 'On — daily report, fee expiry and pending fee reminders.'
+            ? 'Allowed on this device. Reminders arrive even when the app is closed.'
             : permission === 'denied'
-              ? 'Blocked in this browser. Allow notifications in the browser site settings to turn them on.'
+              ? 'Blocked in this browser. Allow notifications in the browser site settings, then tap Turn on.'
               : permission === 'unsupported'
-                ? 'This browser does not support notifications.'
-                : 'Turn on for the daily report, fee expiry and pending fee reminders.'}
+                ? 'This browser does not support notifications. On iPhone, add the app to your Home Screen first.'
+                : 'Allow notifications so reminders reach your phone like a real app.'}
           right={(
             <span className="flex items-center gap-2 shrink-0">
               <span className={`pill ${permission === 'granted' ? 'pill-green' : permission === 'denied' ? 'pill-rose' : 'pill-slate'}`}>
                 {permission === 'granted' ? 'ON' : permission === 'denied' ? 'BLOCKED' : permission === 'unsupported' ? 'UNSUPPORTED' : 'OFF'}
               </span>
-              {permission !== 'granted' && permission !== 'unsupported' && (
-                <button className="btn-primary !min-h-[42px]" onClick={() => run(requestNotifications)}>
-                  <Bell className="w-4 h-4" /> Turn on
+              {permission !== 'unsupported' && (
+                <button className="btn-primary !min-h-[42px]" onClick={() => run(async () => {
+                  const msg = await requestNotifications();
+                  setPermTick((n) => n + 1);
+                  return msg;
+                })}>
+                  <Bell className="w-4 h-4" /> {permission === 'granted' ? 'Reconnect' : 'Turn on'}
                 </button>
               )}
             </span>
           )} />
+        <div className="flex flex-wrap gap-2.5 py-3.5 border-b border-pine-800/5">
+          <button className="btn-ghost !min-h-[44px]" onClick={() => run(sendTestNotification)}>
+            <Send className="w-4 h-4 text-pine-600" /> Send test notification
+          </button>
+          <p className="text-xs text-slate-600 leading-relaxed flex-1 min-w-0">
+            A test arrives on this device right away. Scheduled reminders use live counts
+            from your hall and open the right page when tapped.
+          </p>
+        </div>
+        {NOTIF_DEFS.map((def) => {
+          const slot = notifPrefs.slots[def.id];
+          const isReport = def.id === 'dailyReport';
+          return (
+            <SettingRow key={def.id} icon={Clock} title={def.label} sub={def.sub}
+              right={(
+                <span className="flex items-center gap-2.5 shrink-0">
+                  <input type="time" aria-label={`${def.label} time`} className="input !w-auto shrink-0 !min-h-[42px]"
+                    value={isReport ? cfg.reportTime : slot.time}
+                    onChange={(e) => {
+                      const time = e.target.value || def.defaultTime;
+                      if (isReport) setCfg({ ...cfg, reportTime: time });
+                      setSlot(def.id, { time });
+                    }} />
+                  <Switch checked={slot.enabled && (!isReport || cfg.reportEnabled)}
+                    label={def.label}
+                    onChange={(v) => {
+                      setSlot(def.id, { enabled: v });
+                      if (isReport) setCfg({ ...cfg, reportEnabled: v });
+                    }} />
+                </span>
+              )} />
+          );
+        })}
         <p className="text-xs text-slate-600 leading-relaxed mt-3">
-          At report time you get a banner and a notification, with one-tap WhatsApp sending.
-          If the app is closed, WhatsApp cannot be sent automatically — open the notification and send it.
+          Times are India time. At report time you also get a banner here, with one-tap
+          WhatsApp sending — WhatsApp cannot be sent automatically while the app is closed.
         </p>
-        <button className="btn-primary mt-4" onClick={save}><Check className="w-4 h-4" /> Save report settings</button>
+        <button className="btn-primary mt-4" onClick={save}><Check className="w-4 h-4" /> Save notification settings</button>
       </div>
 
       <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '140ms' }}>
@@ -2679,7 +2749,12 @@ export default function App() {
   const s = useStore();
   const [phase, setPhase] = useState<'loading' | 'locked' | 'unlocked'>('loading');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
-  const [tab, setTab] = useState<Tab>('home');
+  const [tab, setTab] = useState<Tab>(() => {
+    try {
+      const t = new URLSearchParams(window.location.search).get('tab');
+      return NAV.some((n) => n.id === t) ? (t as Tab) : 'home';
+    } catch { return 'home'; }
+  });
   const [more, setMore] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [reportBanner, setReportBanner] = useState(false);
@@ -2737,21 +2812,15 @@ export default function App() {
       } else setReportBanner(false);
     };
     check();
-    // once-a-day reminders: expiry + pending fees
-    try {
-      const state = getState();
-      const key = 'radha_reminded_' + todayStr();
-      if (!localStorage.getItem(key) && 'Notification' in window && Notification.permission === 'granted') {
-        const st = deriveStats(state);
-        if (st.overdue.length) void showNotification('Radha Study Hall', `${st.overdue.length} students have overdue fees: ${st.overdue.slice(0, 3).map((e) => e.name).join(', ')}`);
-        else if (st.expiringSoon.length) void showNotification('Radha Study Hall', `${st.expiringSoon.length} students are nearing expiry: ${st.expiringSoon.slice(0, 3).map((e) => e.name).join(', ')}`);
-        if (st.pendingFeeCount) void showNotification('Radha Study Hall', `Fees pending: ${st.pendingFeeCount} students, ${inr(st.pendingFeeAmount)}`);
-        localStorage.setItem(key, '1');
-      }
-    } catch { /* noop */ }
     const id = setInterval(check, 30000);
     return () => clearInterval(id);
   }, [unlocked, s.reports, s.settings]);
+
+  // Rich English notifications while the app is alive (push cron covers closed app)
+  useEffect(() => {
+    if (!unlocked) return;
+    return startNotificationScheduler(getState);
+  }, [unlocked]);
 
   if (phase === 'loading') return <Splash hallName={s.settings.hallName} />;
   if (!unlocked || !authStatus) {

@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studyhall-pwa-v6';
+const CACHE_NAME = 'studyhall-pwa-v7';
 
 let autoAlertsEnabled = true;
 let scheduledMessages = {};
@@ -27,16 +27,16 @@ self.addEventListener('fetch', (event) => {
 
 self.addEventListener('notificationclick', (event) => {
   event.notification.close();
+  const target = (event.notification.data && event.notification.data.url) || '/';
   event.waitUntil(
     self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((clientList) => {
       for (const client of clientList) {
-        if (client.url && 'focus' in client) {
+        if ('focus' in client) {
+          if ('navigate' in client) client.navigate(target).catch(() => {});
           return client.focus();
         }
       }
-      if (self.clients.openWindow) {
-        return self.clients.openWindow('/');
-      }
+      if (self.clients.openWindow) return self.clients.openWindow(target);
     })
   );
 });

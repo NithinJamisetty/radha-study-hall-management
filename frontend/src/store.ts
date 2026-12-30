@@ -52,9 +52,17 @@ export interface Expense {
   description: string; amount: number; paidVia: 'UPI' | 'Cash' | 'Bank'; updatedAt?: string;
 }
 
+export interface NotificationSlotPref { enabled: boolean; time: string; }
+export interface NotificationPrefs {
+  enabled: boolean;
+  slots: Record<string, NotificationSlotPref>;
+}
+
 export interface HallSettings {
   hallName: string; upiId: string; upiPayeeName: string;
   defaultFeeAC: number; defaultFeeNonAC: number; reportTime: string; reportEnabled: boolean;
+  /** English study-hall notifications (schedule in src/notifications.ts) */
+  notifications?: NotificationPrefs;
   /** hall capacity (chairs per zone); seats array always matches these */
   acSeats: number; nonAcSeats: number;
 }
@@ -467,6 +475,24 @@ export function normalizeState(s: HallState): HallState {
   }
   s.settings.acSeats = ac;
   s.settings.nonAcSeats = nonAc;
+  // Notification prefs: keep only well-formed slots; defaults are
+  // merged in by normalizeNotificationPrefs() when read.
+  const rawNotif = (s.settings as any).notifications;
+  if (rawNotif && typeof rawNotif === 'object') {
+    const slots: Record<string, NotificationSlotPref> = {};
+    for (const [k, v] of Object.entries(rawNotif.slots || {})) {
+      const slot = v as any;
+      if (slot && typeof slot === 'object') {
+        slots[k] = {
+          enabled: slot.enabled !== false,
+          time: /^([01]\d|2[0-3]):[0-5]\d$/.test(slot.time || '') ? slot.time : '09:00',
+        };
+      }
+    }
+    s.settings.notifications = { enabled: rawNotif.enabled !== false, slots };
+  } else {
+    delete s.settings.notifications;
+  }
   s.chat = normalizeChatMessages(s.chat);
   // Name taught in migrated chat (e.g. "deepthi, nithinuu kaadhu") is
   // remembered — unless it was deliberately cleared later (stamped).
