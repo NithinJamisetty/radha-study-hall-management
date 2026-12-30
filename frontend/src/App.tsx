@@ -118,14 +118,14 @@ function Stat({ label, value, format, sub, icon: Icon, grad, delay = 0 }: {
 }) {
   const n = useCountUp(value);
   return (
-    <div className="card tilt rise p-4 sm:p-5 overflow-hidden" style={{ animationDelay: `${delay}ms` }}>
+    <div className="card tilt rise p-3.5 sm:p-5 overflow-hidden min-w-0" style={{ animationDelay: `${delay}ms` }}>
       <div className="flex items-start justify-between gap-2">
-        <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">{label}</div>
-        <div className="icon-badge w-9 h-9 !rounded-xl" style={{ background: grad }}>
+        <div className="text-[10px] sm:text-[11px] font-extrabold uppercase tracking-[0.1em] text-slate-500 break-words">{label}</div>
+        <div className="icon-badge w-8 h-8 sm:w-9 sm:h-9 !rounded-xl" style={{ background: grad }}>
           <Icon className="w-[18px] h-[18px]" />
         </div>
       </div>
-      <div className="font-display text-[30px] sm:text-[34px] leading-none font-bold text-pine-800 mt-1">
+      <div className="font-display text-[25px] sm:text-[34px] leading-none font-bold text-pine-800 mt-1">
         {format ? format(n) : n}
       </div>
       {sub && <div className="text-xs text-slate-600 mt-1.5 leading-snug">{sub}</div>}
@@ -225,8 +225,8 @@ function Sheet({ title, sub, onClose, children, drawer = false }: {
             : 'sheet-up anim-pop max-w-lg max-h-[100dvh] sm:max-h-[94dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]'}`}>
         <div className="sm:hidden mx-auto w-11 h-1.5 rounded-full bg-pine-800/15 mb-4" />
         <div className="flex items-start justify-between gap-3 mb-5">
-          <div>
-            <h3 className="font-display font-bold text-[22px] leading-tight text-pine-900">{title}</h3>
+          <div className="min-w-0">
+            <h3 className="font-display font-bold text-[20px] sm:text-[22px] break-words leading-tight text-pine-900">{title}</h3>
             {sub && <p className="text-xs text-slate-600 mt-0.5">{sub}</p>}
           </div>
           <button onClick={onClose} aria-label="Close"
@@ -249,7 +249,7 @@ function PageTitle({ eyebrow, title, sub, action }: {
             {eyebrow}
           </div>
         )}
-        <h2 className="font-display text-[32px] sm:text-[38px] leading-none font-bold text-cream">{title}</h2>
+        <h2 className="font-display text-[24px] sm:text-[38px] leading-none font-bold text-cream">{title}</h2>
         <div className="page-title-bar" aria-hidden />
         {sub && <p className="text-sm text-cream/75 mt-2">{sub}</p>}
       </div>
@@ -261,11 +261,11 @@ function CardHead({ icon: Icon, title, sub, right }: { icon: any; title: string;
   return (
     <div className="flex items-start justify-between gap-3 mb-4">
       <div className="flex items-center gap-3 min-w-0">
-        <div className="icon-badge w-10 h-10" style={{ background: 'var(--accent-grad)' }}>
+        <div className="icon-badge w-9 h-9 sm:w-10 sm:h-10" style={{ background: 'var(--accent-grad)' }}>
           <Icon className="w-5 h-5" />
         </div>
         <div className="min-w-0">
-          <h3 className="font-display font-bold text-lg leading-tight text-pine-900">{title}</h3>
+          <h3 className="font-display font-bold text-[17px] sm:text-lg leading-tight text-pine-900 break-words">{title}</h3>
           {sub && <p className="text-xs text-slate-600">{sub}</p>}
         </div>
       </div>
@@ -371,7 +371,7 @@ function Splash({ hallName }: { hallName: string }) {
       <div className="orb w-80 h-80 -bottom-32 -left-24 bg-emerald-400/25" />
       <div className="relative rise flex flex-col items-center">
         <LogoMark size={76} orb />
-        <h1 className="font-display text-4xl sm:text-5xl font-bold mt-6">{hallName}</h1>
+        <h1 className="font-display text-[30px] sm:text-5xl break-words font-bold mt-6">{hallName}</h1>
         <p className="text-emerald-100/90 text-sm mt-2 tracking-wide">Every seat. Every student. One beautiful hall.</p>
         <MiniHall className="w-[min(340px,82vw)] mt-8 opacity-90" />
         <div className="mt-9 w-48 h-[5px] rounded-full bg-white/15 overflow-hidden">
@@ -435,7 +435,7 @@ function Unlock({ status, hallName, onUnlocked }: {
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[1.08fr_1fr]">
       {/* brand / 3D hall panel */}
-      <section className="hero-grad hero-anim text-white relative overflow-hidden px-6 pt-10 pb-8 lg:p-14 flex flex-col justify-center">
+      <section className="hero-grad hero-anim text-white relative overflow-hidden px-5 sm:px-6 pt-8 sm:pt-10 pb-7 sm:pb-8 lg:p-14 flex flex-col justify-center">
         <WorldScene />
         <div className="orb w-80 h-80 -top-28 -right-24 bg-gold-400/30 floaty-slow" />
         <div className="orb w-64 h-64 bottom-[-90px] left-[-70px] bg-emerald-400/25" />
@@ -449,7 +449,7 @@ function Unlock({ status, hallName, onUnlocked }: {
               </div>
             </div>
           </div>
-          <h1 className="font-display text-[34px] sm:text-5xl font-bold leading-[1.05] mt-7 rise" style={{ animationDelay: '80ms' }}>
+          <h1 className="font-display text-[28px] sm:text-5xl break-words font-bold leading-[1.05] mt-7 rise" style={{ animationDelay: '80ms' }}>
             Every seat.<br />Every student.<br />
             <span className="text-gold-300">One beautiful hall.</span>
           </h1>
@@ -472,12 +472,12 @@ function Unlock({ status, hallName, onUnlocked }: {
       </section>
       {/* form panel */}
       <section className="relative flex items-center justify-center px-4 py-8 lg:p-12">
-        <form onSubmit={submit} className="glass-layer w-full max-w-[440px] rounded-[30px] p-6 sm:p-8 space-y-4 rise">
+        <form onSubmit={submit} className="glass-layer w-full max-w-[440px] min-w-0 rounded-[26px] sm:rounded-[30px] p-5 sm:p-8 space-y-4 rise">
           <div>
             <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold-600">
               {setup ? 'First-time setup' : 'Welcome back'}
             </div>
-            <h2 className="font-display text-[28px] font-bold text-pine-900 leading-tight mt-1">
+            <h2 className="font-display text-[24px] sm:text-[28px] font-bold break-words text-pine-900 leading-tight mt-1">
               {setup ? 'Set up your admin access' : 'Unlock your hall'}
             </h2>
             <p className="text-sm text-slate-600 mt-1">
@@ -584,16 +584,16 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
         <HallWorld go={go} />
       </div>
       {/* hero band */}
-      <div className="hero-grad hero-emerald hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
+      <div className="hero-grad hero-emerald hero-anim rounded-[24px] sm:rounded-[30px] p-4 sm:p-8 text-white relative overflow-hidden depth rise">
         <div className="orb orb-drift w-56 h-56 -right-10 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-44 h-44 right-40 -bottom-24 bg-emerald-300/25" />
         <div className="relative flex flex-wrap items-center gap-6 justify-between">
-          <div className="min-w-[240px] flex-1">
+          <div className="min-w-0 flex-1 basis-full sm:basis-auto">
             <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-300 flex items-center gap-2">
               <CalendarDays className="w-3.5 h-3.5" />
               {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
             </div>
-            <h2 className="font-display text-[34px] sm:text-[44px] leading-[1.05] font-bold mt-2">
+            <h2 className="font-display text-[27px] sm:text-[44px] break-words leading-[1.05] font-bold mt-2">
               {greeting}{s.userName ? `, ${s.userName}` : ''}
             </h2>
             <p className="text-emerald-50/90 text-sm sm:text-[15px] mt-2">
@@ -611,9 +611,9 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               </button>
             </div>
           </div>
-          <div className="glass-dark rounded-[26px] p-4 sm:p-5 flex items-center gap-4 tilt">
-            <Donut pct={pct} label="occupied" size={112} dark />
-            <div className="space-y-3 text-sm min-w-[118px]">
+          <div className="glass-dark rounded-[22px] sm:rounded-[26px] p-3.5 sm:p-5 flex items-center gap-3 sm:gap-4 tilt w-full sm:w-auto min-w-0">
+            <Donut pct={pct} label="occupied" size={96} dark />
+            <div className="space-y-3 text-sm flex-1 min-w-0">
               {[
                 { t: 'AC hall', a: st.acOccupied, b: st.acTotal, icon: Snowflake },
                 { t: 'Non-AC hall', a: st.naOccupied, b: st.naTotal, icon: CloudSun },
@@ -668,12 +668,12 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
       </div>
 
       <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '120ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '120ms' }}>
           <CardHead icon={BarChart3} title="Fee collection" sub="Last 7 days"
             right={<button className="chip" onClick={() => go('fees')}>Fees <ArrowUpRight className="w-3.5 h-3.5" /></button>} />
           <Bars data={last7} />
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '190ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '190ms' }}>
           <CardHead icon={CalendarCheck} title="Attendance today" sub="Present count by shift"
             right={<button className="chip" onClick={() => go('attendance')}>Mark <ArrowUpRight className="w-3.5 h-3.5" /></button>} />
           <div className="space-y-4">
@@ -697,10 +697,10 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
       </div>
 
       <div className="stagger grid lg:grid-cols-3 gap-4 sm:gap-5">
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '140ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '140ms' }}>
           <CardHead icon={TriangleAlert} title="Expiring / overdue" sub="Fees needing attention" />
           {expiryRows.length === 0
-            ? <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> Nobody — all memberships are in good shape.</p>
+            ? <p className="text-sm text-slate-600 flex items-start gap-2 min-w-0"><CircleCheck className="w-4 h-4 text-pine-600 shrink-0 mt-0.5" /> <span className="min-w-0 break-words">Nobody — all memberships are in good shape.</span></p>
             : expiryRows.map((e, i) => (
               <div key={i} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
                 <div className="avatar w-9 h-9 text-sm" style={{ background: avatarGrad(e.name) }}>{e.name.charAt(0).toUpperCase()}</div>
@@ -712,23 +712,23 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               </div>
             ))}
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '210ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '210ms' }}>
           <CardHead icon={Wrench} title={`Open repairs · ${st.openRepairs}`} sub="Things to fix in the hall"
             right={<button className="chip" onClick={() => go('repairs')}>View</button>} />
           {s.repairs.filter((r) => r.status === 'OPEN').slice(0, 5).map((r) => (
             <div key={r.id} className="flex gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
-              <div className="icon-badge w-9 h-9 !rounded-xl" style={{ background: 'linear-gradient(140deg,#f59e0b,#b45309)' }}>
+              <div className="icon-badge w-8 h-8 sm:w-9 sm:h-9 !rounded-xl" style={{ background: 'linear-gradient(140deg,#f59e0b,#b45309)' }}>
                 <Wrench className="w-4 h-4" />
               </div>
-              <div className="min-w-0">
+              <div className="flex-1 min-w-0">
                 <div className="text-sm font-semibold truncate">{r.title} <span className="text-slate-500 font-normal">· {r.location}</span></div>
                 <div className="text-xs text-slate-600 truncate">{r.detail}</div>
               </div>
             </div>
           ))}
-          {st.openRepairs === 0 && <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> All clear — nothing needs fixing.</p>}
+          {st.openRepairs === 0 && <p className="text-sm text-slate-600 flex items-start gap-2 min-w-0"><CircleCheck className="w-4 h-4 text-pine-600 shrink-0 mt-0.5" /> <span className="min-w-0 break-words">All clear — nothing needs fixing.</span></p>}
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '280ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '280ms' }}>
           <CardHead icon={History} title="Recent activity" sub="Latest changes in your hall" />
           {s.activity.length === 0
             ? <p className="text-sm text-slate-600">No activity yet — tell deepuu something and it will show up here.</p>
@@ -739,7 +739,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
                   <div key={a.id} className="relative pb-3.5 last:pb-0">
                     <span className="absolute -left-5 top-1.5 w-[11px] h-[11px] rounded-full border-2 border-white shadow"
                       style={{ background: 'linear-gradient(140deg,#fbbf24,#0e7a5f)' }} />
-                    <div className="text-sm leading-snug">{a.text}</div>
+                    <div className="text-sm leading-snug break-words">{a.text}</div>
                     <div className="text-[11px] text-slate-500 mt-0.5">
                       {new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
                     </div>
@@ -1206,7 +1206,7 @@ function HallCapacityCard({ s }: { s: HallState }) {
     toast(`Hall capacity updated — AC ${acN}, Non-AC ${nonAcN} (total ${acN + nonAcN})`);
   }
   return (
-    <div className="card p-5 sm:p-6 rise">
+    <div className="card p-4 sm:p-6 min-w-0 rise">
       <CardHead icon={Armchair} title="Hall capacity"
         sub={`Currently AC ${s.settings.acSeats} + Non-AC ${s.settings.nonAcSeats} = ${s.settings.acSeats + s.settings.nonAcSeats} chairs`} />
       <div className="grid grid-cols-2 gap-3.5">
@@ -1258,12 +1258,12 @@ function ResetSeatingCard({ s }: { s: HallState }) {
     close();
   }
   return (
-    <div className="card p-5 sm:p-6 rise !border-rose-200/70">
+    <div className="card p-4 sm:p-6 min-w-0 rise !border-rose-200/70">
       <div className="flex flex-wrap items-center gap-4">
         <div className="icon-badge w-11 h-11 shrink-0" style={{ background: 'linear-gradient(140deg,#e11d48,#881337)' }}>
           <TriangleAlert className="w-5 h-5" />
         </div>
-        <div className="flex-1 min-w-[200px]">
+        <div className="flex-1 min-w-0">
           <div className="font-display font-bold text-lg text-pine-950">Reset seating</div>
           <p className="text-[13px] text-slate-600">
             Vacate all {st.occupied} occupied seats ({st.totalStudents} students) in one go — or clear all data.
@@ -1447,7 +1447,7 @@ function Fees({ s }: { s: HallState }) {
         <Stat label="Month net" value={st.monthNet} format={inr} icon={TrendingUp} delay={210}
           grad="linear-gradient(140deg,#0ea5a4,#0e5540)" sub={`Expenses ${inr(st.monthExpenses)}`} />
       </div>
-      <div className="card p-5 sm:p-6 rise">
+      <div className="card p-4 sm:p-6 min-w-0 rise">
         <CardHead icon={Receipt} title="Record a payment" sub="Matching a student name marks them PAID and renews 30 days." />
         <div className="grid sm:grid-cols-[1fr_180px_auto] gap-3 items-end">
           <div>
@@ -1465,7 +1465,7 @@ function Fees({ s }: { s: HallState }) {
         </div>
       </div>
       <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
-        <div className="card p-5 sm:p-6 rise">
+        <div className="card p-4 sm:p-6 min-w-0 rise">
           <CardHead icon={Clock} title={`Pending fees (${pending.length})`} sub="Students still to pay this month" />
           {pending.length === 0
             ? <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> Everyone has paid. Lovely.</p>
@@ -1484,7 +1484,7 @@ function Fees({ s }: { s: HallState }) {
               </div>
             ))}
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '80ms' }}>
           <CardHead icon={History} title="Collection history" sub="Most recent payments first" />
           {s.fees.length === 0
             ? <p className="text-sm text-slate-600">No collections yet. Record the first payment above.</p>
@@ -1561,7 +1561,7 @@ function Attendance({ s }: { s: HallState }) {
           );
         })}
       </div>
-      <div className="card p-5 sm:p-6 rise">
+      <div className="card p-4 sm:p-6 min-w-0 rise">
         <CardHead icon={BarChart3} title="Last 7 days" sub="Total present across all shifts" />
         <Bars data={last7} money={false} />
       </div>
@@ -1853,11 +1853,11 @@ function Chat({ s }: { s: HallState }) {
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
         <div className="relative shrink-0">
-          <DeepuuAvatar size={50} bob interactive
+          <DeepuuAvatar size={44} bob interactive
             mood={busy ? 'thinking' : celebrating ? 'happy' : waving ? 'wave' : 'idle'} />
         </div>
         <div className="relative flex-1 min-w-0">
-          <div className="font-display font-bold text-[19px] sm:text-[22px] leading-none">deepuu</div>
+          <div className="font-display font-bold text-[18px] sm:text-[22px] leading-none">deepuu</div>
           <div className="text-[11px] sm:text-xs text-emerald-100 flex items-center gap-1.5 mt-1 truncate">
             <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
             {busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Your study hall assistant · online · reads pictures & files'}
@@ -1894,7 +1894,7 @@ function Chat({ s }: { s: HallState }) {
         {s.chat.map((m) => (
           <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
             {m.role === 'bot' && <DeepuuAvatar size={34} subtle />}
-            <div className={`max-w-[86%] sm:max-w-[68%] px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
+            <div className={`max-w-[82%] sm:max-w-[68%] min-w-0 px-3.5 py-2.5 sm:px-4 sm:py-3 text-[15px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-relaxed ${
               m.role === 'user'
                 ? 'text-white rounded-[22px] rounded-br-md depth'
                 : 'glass-layer rounded-[22px] rounded-bl-md text-slate-800'}`}
@@ -1933,7 +1933,7 @@ function Chat({ s }: { s: HallState }) {
         {importOffer && (
           <div className="flex items-end gap-2 msg-in-l">
             <DeepuuAvatar size={38} mood="happy" />
-            <div className="glass-layer rounded-[22px] rounded-bl-md px-4 py-3.5 max-w-[86%] sm:max-w-[68%]">
+            <div className="glass-layer rounded-[22px] rounded-bl-md px-3.5 py-3 sm:px-4 sm:py-3.5 max-w-[82%] sm:max-w-[68%] min-w-0 break-words">
               <div className="flex items-center gap-2 font-bold text-pine-900 text-sm">
                 <FileSpreadsheet className="w-[18px] h-[18px] text-pine-600" />
                 This looks like seating data
@@ -1962,7 +1962,7 @@ function Chat({ s }: { s: HallState }) {
       </div>
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-2 sm:py-2.5 shrink-0 -mx-1 px-1">
         {chips.map((c, i) => (
-          <button key={c.label} className="chip chip-in !min-h-[36px] sm:!min-h-[40px] shadow-soft" style={{ animationDelay: `${i * 60}ms` }}
+          <button key={c.label} className="chip chip-in !min-h-[34px] sm:!min-h-[40px] !text-xs sm:!text-[13px] shadow-soft shrink-0" style={{ animationDelay: `${i * 60}ms` }}
             onClick={() => send(c.label)}>
             <c.icon className="w-3.5 h-3.5 text-gold-600 shrink-0" /> {c.label}
           </button>
@@ -2000,14 +2000,14 @@ function Chat({ s }: { s: HallState }) {
           accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
         <button type="button" aria-label="Attach a picture or file"
-          className="btn-ghost !rounded-full !p-0 w-[48px] h-[48px] sm:w-[54px] sm:h-[54px] !min-h-[48px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
+          className="btn-ghost !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
           <Paperclip className={`w-5 h-5 ${reading ? 'animate-pulse' : ''}`} />
         </button>
-        <input className="input !rounded-full !min-h-[48px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
+        <input className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
           placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
           value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu" />
-        <button className="btn-primary btn-shine !rounded-full !p-0 w-[48px] h-[48px] sm:w-[54px] sm:h-[54px] !min-h-[48px] sm:!min-h-[54px] shrink-0 shadow-orb"
+        <button className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
         </button>
@@ -2094,7 +2094,7 @@ function Reports({ s }: { s: HallState }) {
         </div>
       </div>
       <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
-        <div className="card p-5 sm:p-6 rise">
+        <div className="card p-4 sm:p-6 min-w-0 rise">
           <CardHead icon={History} title="Report history" sub="Every day, on record" />
           {s.reports.length === 0
             ? <p className="text-sm text-slate-600">No reports yet. The first report will be ready at {s.settings.reportTime}.</p>
@@ -2113,7 +2113,7 @@ function Reports({ s }: { s: HallState }) {
               </div>
             )}
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '80ms' }}>
           <CardHead icon={Megaphone} title="Saved notices" sub="Drafted with deepuu, ready to share" />
           {s.notices.length === 0
             ? <p className="text-sm text-slate-600">No notices yet — ask deepuu to draft a notice for your students.</p>
@@ -2156,7 +2156,7 @@ function Repairs({ s }: { s: HallState }) {
     <div className="space-y-4 sm:space-y-5">
       <PageTitle eyebrow="Keep the hall perfect" title="Repairs"
         sub={open ? `${open} open repair${open === 1 ? '' : 's'} to take care of` : 'Everything is working beautifully'} />
-      <div className="card p-5 sm:p-6 rise">
+      <div className="card p-4 sm:p-6 min-w-0 rise">
         <CardHead icon={Wrench} title="Log a repair" sub="Or just tell deepuu, for example: “AC repair needed”." />
         <div className="grid sm:grid-cols-3 gap-3 items-end">
           <div>
@@ -2248,7 +2248,7 @@ function Ops({ s }: { s: HallState }) {
             <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-300 flex items-center gap-2">
               <Wallet className="w-3.5 h-3.5" /> This month · profit &amp; loss
             </div>
-            <div className="font-display text-[44px] sm:text-[56px] leading-none font-bold mt-2">{inr(net)}</div>
+            <div className="font-display text-[34px] sm:text-[56px] break-words leading-none font-bold mt-2">{inr(net)}</div>
             <div className="text-sm text-emerald-50/90 mt-2">
               Collected {inr(st.monthFees)} − Expenses {inr(st.monthExpenses)}
             </div>
@@ -2264,7 +2264,7 @@ function Ops({ s }: { s: HallState }) {
         </div>
       </div>
       <div className="grid lg:grid-cols-2 gap-4 sm:gap-5 items-start">
-        <div className="card p-5 sm:p-6 rise">
+        <div className="card p-4 sm:p-6 min-w-0 rise">
           <CardHead icon={ListOrdered} title="Waitlist" sub="Next in line when a seat opens" />
           <div className="grid grid-cols-2 gap-3">
             <div>
@@ -2315,13 +2315,13 @@ function Ops({ s }: { s: HallState }) {
               ))}
           </div>
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '80ms' }}>
           <CardHead icon={Receipt} title="Expenses" sub={`This month so far: ${inr(st.monthExpenses)}`} />
           <div>
             <label className="label" htmlFor="exp-desc">Description</label>
             <input id="exp-desc" className="input" placeholder="Electricity bill, water cans…" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} />
           </div>
-          <div className="grid grid-cols-[1fr_120px] gap-3 mt-3">
+          <div className="grid grid-cols-[minmax(0,1fr)_110px] gap-3 mt-3">
             <div>
               <label className="label" htmlFor="exp-cat">Category</label>
               <select id="exp-cat" className="input" value={expCat} onChange={(e) => setExpCat(e.target.value)}>
@@ -2388,7 +2388,7 @@ function Studio({ s, go }: { s: HallState; go: (t: Tab) => void }) {
     <div className="space-y-4 sm:space-y-5">
       <PageTitle eyebrow="Teach your assistant" title="Studio" sub="Rules, your name, and everything deepuu remembers" />
       <div className="grid lg:grid-cols-2 gap-4 sm:gap-5 items-start">
-        <div className="card p-5 sm:p-6 rise">
+        <div className="card p-4 sm:p-6 min-w-0 rise">
           <div className="flex items-center gap-3.5 mb-5">
             <div className="floaty"><DeepuuAvatar size={48} /></div>
             <div>
@@ -2430,7 +2430,7 @@ function Studio({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               ))}
           </div>
         </div>
-        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+        <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '80ms' }}>
           <CardHead icon={MessageCircle} title="What can deepuu do?" sub="Just say it in chat, in your own words" />
           <ul className="space-y-2.5">
             {examples.map((t) => (
@@ -2489,7 +2489,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
   return (
     <div className="space-y-4 sm:space-y-5 max-w-3xl">
       <PageTitle eyebrow="Make it yours" title="Settings" sub="Hall details, the daily report, notifications and your data" />
-      <div className="card p-5 sm:p-6 rise">
+      <div className="card p-4 sm:p-6 min-w-0 rise">
         <CardHead icon={BookOpen} title="Hall" sub="Name, UPI and default monthly fees" />
         <div className="space-y-3.5">
           <div>
@@ -2534,7 +2534,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
         </div>
       </div>
 
-      <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '70ms' }}>
+      <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '70ms' }}>
         <CardHead icon={AlarmClock} title="Daily report & notifications" sub="A gentle nudge every evening, right on time" />
         <SettingRow icon={CalendarClock} title="Daily report reminder"
           sub={`A banner and notification when the report is ready at ${cfg.reportTime}.`}
@@ -2572,7 +2572,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
         <button className="btn-primary mt-4" onClick={save}><Check className="w-4 h-4" /> Save report settings</button>
       </div>
 
-      <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '140ms' }}>
+      <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '140ms' }}>
         <CardHead icon={Database} title="Data & sync" sub="Cloud backup, files and exports — your data stays yours" />
         <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
           <button className="btn-ghost !justify-start" onClick={() => run(cloudPush)}><CloudUpload className="w-4 h-4 text-pine-600" /> Save to cloud</button>
@@ -2607,12 +2607,12 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
       <HallCapacityCard s={s} />
       <ResetSeatingCard s={s} />
 
-      <div className="card p-5 sm:p-6 rise !border-rose-200/70" style={{ animationDelay: '210ms' }}>
+      <div className="card p-4 sm:p-6 min-w-0 rise !border-rose-200/70" style={{ animationDelay: '210ms' }}>
         <div className="flex flex-wrap items-center gap-4">
           <div className="icon-badge w-11 h-11" style={{ background: 'linear-gradient(140deg,#e11d48,#881337)' }}>
             <Lock className="w-5 h-5" />
           </div>
-          <div className="flex-1 min-w-[200px]">
+          <div className="flex-1 min-w-0">
             <div className="font-display font-bold text-lg text-pine-950">Lock the app</div>
             <p className="text-[13px] text-slate-600">Sign out on this device. You will need your password and authenticator code to come back in.</p>
           </div>
@@ -2772,23 +2772,21 @@ export default function App() {
         {/* mobile sticky glass header */}
         <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-[#171442]/85 border-b border-white/10"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}>
-          <div className="flex items-center gap-3 px-4 py-3 max-w-7xl mx-auto">
-            <LogoMark size={42} />
-            <div className="flex-1 min-w-0">
-              <div className="font-display font-bold text-[17px] leading-tight text-cream truncate">{s.settings.hallName}</div>
-              <div className="flex gap-1.5 mt-1 overflow-x-auto no-scrollbar">
-                <span className="pill pill-green !normal-case !tracking-normal !text-[10.5px]">{st.totalStudents} students</span>
-                <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px]">{st.empty} empty</span>
-                <span className="pill pill-amber !normal-case !tracking-normal !text-[10.5px]">{inr(st.todayFees.total)} today</span>
-                <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px] flex items-center gap-1" role="status" aria-label="Sync status">
+          <div className="grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 px-4 py-2 max-w-7xl mx-auto w-full min-w-0">
+            <LogoMark size={36} />
+            <div className="font-display font-bold text-[16px] leading-tight text-cream truncate min-w-0">{s.settings.hallName}</div>
+              <div className="col-span-3 order-last flex gap-1.5 overflow-x-auto no-scrollbar min-w-0 max-w-full">
+                <span className="pill pill-green !normal-case !tracking-normal !text-[10px]">{st.totalStudents} students</span>
+                <span className="pill pill-slate !normal-case !tracking-normal !text-[10px]">{st.empty} empty</span>
+                <span className="pill pill-amber !normal-case !tracking-normal !text-[10px]">{inr(st.todayFees.total)} today</span>
+                <span className="pill pill-slate !normal-case !tracking-normal !text-[10px] flex items-center gap-1" role="status" aria-label="Sync status">
                   <span className={`w-1.5 h-1.5 rounded-full ${sync.state === 'synced' ? 'bg-emerald-500 online-dot' : sync.state === 'syncing' ? 'bg-gold-500 animate-pulse' : 'bg-rose-500'}`} />
                   {sync.state === 'synced' ? 'Synced' : sync.state === 'syncing' ? 'Syncing' : 'Offline'}
                 </span>
               </div>
-            </div>
             <button aria-label={reportBanner ? 'Daily report is ready' : 'Reports'} onClick={() => go('reports')}
-              className="relative w-11 h-11 rounded-2xl bg-white/10 border border-white/15 shadow-soft flex items-center justify-center text-cream shrink-0">
-              <Bell className="w-5 h-5" />
+              className="relative w-10 h-10 rounded-2xl bg-white/10 border border-white/15 shadow-soft flex items-center justify-center text-cream shrink-0">
+              <Bell className="w-[18px] h-[18px]" />
               {reportBanner && <span className="absolute top-2 right-2.5 w-2.5 h-2.5 rounded-full bg-gold-500 ring-2 ring-cream animate-pulse" />}
             </button>
           </div>
@@ -2838,32 +2836,32 @@ export default function App() {
             const n = NAV.find((x) => x.id === id)!;
             return (
               <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold transition-all
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[10px] font-bold transition-all
                   ${tab === id ? 'text-white depth' : 'text-cream/70'}`}
                 style={tab === id ? { background: TAB_ACCENT[id].grad } : undefined}>
-                <n.icon className="w-5 h-5" />{n.label}
+                <n.icon className="w-[18px] h-[18px]" />{n.label}
               </button>
             );
           })}
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
-            className="flex flex-col items-center justify-end gap-0 min-h-[44px] text-[9.5px] font-extrabold text-cream">
+            className="flex flex-col items-center justify-end gap-0 min-h-[44px] text-[10px] font-extrabold text-cream">
             <span className={`-mt-3 w-[44px] h-[44px] rounded-full flex items-center justify-center text-white ring-[3px] ring-cream shadow-orb transition-transform active:scale-95
               ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
               style={{ background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)' }}>
-              <DeepuuAvatar size={34} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
+              <DeepuuAvatar size={30} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
             </span>
             deepuu
           </button>
           <button onClick={() => go('reports')} aria-current={tab === 'reports' ? 'page' : undefined}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold transition-all
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[10px] font-bold transition-all
               ${tab === 'reports' ? 'text-white depth' : 'text-cream/70'}`}
             style={tab === 'reports' ? { background: TAB_ACCENT.reports.grad } : undefined}>
-            <BarChart3 className="w-5 h-5" />Reports
+            <BarChart3 className="w-[18px] h-[18px]" />Reports
             {reportBanner && <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-gold-500 animate-pulse" />}
           </button>
           <button onClick={() => setMore(true)} aria-label="More sections"
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold text-cream/70">
-            <MoreHorizontal className="w-5 h-5" />More
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[10px] font-bold text-cream/70">
+            <MoreHorizontal className="w-[18px] h-[18px]" />More
           </button>
         </div>
       </nav>

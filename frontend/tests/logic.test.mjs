@@ -1184,7 +1184,7 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs.readFileSync('src/index.css', 'utf8');
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
-    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(100dvh - 69px - env\(safe-area-inset-top\)\);/);
+    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(100dvh - 80px - env\(safe-area-inset-top\)\);/);
     assert.match(css, /padding-bottom: calc\(62px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
     assert.match(app, /chat-bg flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
@@ -1194,5 +1194,32 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /tab === 'chat' \? 'chat-page/); // chat tab gets viewport-fit wrapper
   });
 }
+
+  const fs2 = await import('node:fs');
+  check('mobile: no horizontal overflow at 320-430px (grid base column + guards)', () => {
+    const app = fs2.readFileSync('src/App.tsx', 'utf8');
+    const css = fs2.readFileSync('src/index.css', 'utf8');
+    // root cause: `grid lg:grid-cols-3` has no template below lg -> implicit
+    // column sized to max-content, cards wider than the phone
+    assert.match(css, /@layer base \{[\s\S]*?\.grid \{ grid-template-columns: minmax\(0, 1fr\); \}/);
+    assert.match(css, /\.grid > \* \{ min-width: 0; \}/);
+    assert.match(css, /html, body, #root \{ max-width: 100%; overflow-x: clip; \}/);
+    assert.match(css, /img, svg, video, canvas \{ max-width: 100%; \}/);
+    assert.match(css, /\.card \{\n  min-width: 0; max-width: 100%; overflow-wrap: break-word;/);
+    // 16px inputs stop iOS focus auto-zoom
+    assert.match(css, /\.input \{[\s\S]*?font-size: 16px;/);
+    // no fixed min-widths forcing overflow on mobile
+    assert.doesNotMatch(app, /min-w-\[240px\]|min-w-\[200px\]|min-w-\[118px\]/);
+    // header: two rows, chips full-width row, bell visible
+    assert.match(app, /grid grid-cols-\[auto_minmax\(0,1fr\)_auto\]/);
+    assert.match(app, /col-span-3 order-last flex gap-1\.5 overflow-x-auto/);
+    assert.match(app, /LogoMark size=\{36\}/);
+    // calmer mobile type: page title 24, hero 27, stat 25, chat bubble 82%/15px
+    assert.match(app, /font-display text-\[24px\] sm:text-\[38px\]/);
+    assert.match(app, /font-display text-\[27px\] sm:text-\[44px\]/);
+    assert.match(app, /font-display text-\[25px\] sm:text-\[34px\]/);
+    assert.match(app, /max-w-\[82%\] sm:max-w-\[68%\] min-w-0[^"]*text-\[15px\]/);
+    assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?body \{ font-size: 15px; \}/);
+  });
 
 console.log(`\nAll ${passed} checks passed.`);
