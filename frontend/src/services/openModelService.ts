@@ -126,7 +126,8 @@ export async function fetchOpenAiModelResponse(
     const said = [...history.filter(h => h.role === 'user').map(h => h.text), trimmed, storedChat].join('\n');
     const nameHits = [...said.matchAll(/na peru\s+([A-Za-z]{3,20})(?!\s*(?:enti|kaadhu|kadu))/gi),
       ...said.matchAll(/\b([A-Za-z]{3,20})\s*,\s*nithinu+\s*(?:kaadhu|kadu)/gi)];
-    const lastName = nameHits.length ? nameHits[nameHits.length - 1][1] : null;
+    const validNames = nameHits.map(m => m[1]).filter(n => !/^(enti|emiti|nithinu+)$/i.test(n));
+    const lastName = validNames.length ? validNames[validNames.length - 1] : null;
     if (lastName && !/^(enti|emiti)$/i.test(lastName)) {
       const pretty = lastName.charAt(0).toUpperCase() + lastName.slice(1).toLowerCase();
       const existing = getJarvisMemories().find(m => m.title === 'User Name');
