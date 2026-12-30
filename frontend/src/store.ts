@@ -7,9 +7,22 @@
 
 export type Shift = 'morning' | 'afternoon' | 'evening';
 export type FeeStatus = 'PAID' | 'PENDING';
+export type Gender = 'MALE' | 'FEMALE';
+
+/** Accept M/F, Male/Female, boy/girl and Telugu transliteration (abbayi/ammayi). */
+export function normalizeGender(raw: unknown): Gender | undefined {
+  const t = String(raw ?? '').trim().toLowerCase();
+  if (!t) return undefined;
+  if (/^(f|female|girl|woman|ammayi|ammai|ammayilu|ammailu)$/.test(t) || /female|ammayi|ammai/.test(t))
+    return 'FEMALE';
+  if (/^(m|male|boy|man|abbayi|abbai|abbayilu|abbailu)$/.test(t) || /\bmale\b|abbayi|abbai/.test(t))
+    return 'MALE';
+  return undefined;
+}
 
 export interface Student {
   name: string;
+  gender?: Gender;
   phone?: string;
   feeAmount: number;
   feeStatus: FeeStatus;
@@ -20,7 +33,7 @@ export interface Student {
 }
 
 export interface Seat {
-  code: string; // AC-01..AC-55, NA-01..NA-45
+  code: string; // AC-01.., NA-01.. (counts come from settings capacity)
   zone: 'AC' | 'NON_AC';
   student: Student | null;
   student2?: Student | null; // dual / shared-shift occupant
@@ -42,7 +55,17 @@ export interface Expense {
 export interface HallSettings {
   hallName: string; upiId: string; upiPayeeName: string;
   defaultFeeAC: number; defaultFeeNonAC: number; reportTime: string; reportEnabled: boolean;
+  /** hall capacity (chairs per zone); seats array always matches these */
+  acSeats: number; nonAcSeats: number;
 }
+
+export const DEFAULT_AC_SEATS = 55;
+export const DEFAULT_NON_AC_SEATS = 45;
+export const MAX_SEATS_PER_ZONE = 300;
+export const seatCode = (zone: 'AC' | 'NON_AC', n: number) =>
+  `${zone === 'AC' ? 'AC' : 'NA'}-${String(n).padStart(2, '0')}`;
+export const seatNumber = (code: string): number =>
+  Number(String(code).replace(/^(AC|NA)-?/i, '')) || 0;
 
 export interface SavedReport { id: string; date: string; body: string; sentAt?: string; updatedAt?: string; }
 
@@ -124,6 +147,7 @@ export interface HallState {
   /** sync bookkeeping (multi-device) */
   tombstones?: Tombstone[];
   settingsUpdatedAt?: string;
+  capacityUpdatedAt?: string;
   userNameUpdatedAt?: string;
 }
 
@@ -141,12 +165,12 @@ export function addDays(dateStr: string, days: number): string {
   return todayStr(d);
 }
 
-export function emptySeats(): Seat[] {
+export function emptySeats(ac = DEFAULT_AC_SEATS, nonAc = DEFAULT_NON_AC_SEATS): Seat[] {
   const seats: Seat[] = [];
-  for (let i = 1; i <= 55; i++)
-    seats.push({ code: `AC-${String(i).padStart(2, '0')}`, zone: 'AC', student: null });
-  for (let i = 1; i <= 45; i++)
-    seats.push({ code: `NA-${String(i).padStart(2, '0')}`, zone: 'NON_AC', student: null });
+  for (let i = 1; i <= ac; i++)
+    seats.push({ code: seatCode('AC', i), zone: 'AC', student: null });
+  for (let i = 1; i <= nonAc; i++)
+    seats.push({ code: seatCode('NON_AC', i), zone: 'NON_AC', student: null });
   return seats;
 }
 
@@ -164,7 +188,7 @@ export function emptyState(): HallState {
     migratedFromV1: false,
     waitlist: [],
     expenses: [],
-    settings: { hallName: 'Radha Study Hall', upiId: '', upiPayeeName: 'Radha Study Hall', defaultFeeAC: 1500, defaultFeeNonAC: 1000, reportTime: '21:00', reportEnabled: true },
+    settings: { hallName: 'Radha Study Hall', upiId: '', upiPayeeName: 'Radha Study Hall', defaultFeeAC: 1500, defaultFeeNonAC: 1000, reportTime: '21:00', reportEnabled: true, acSeats: DEFAULT_AC_SEATS, nonAcSeats: DEFAULT_NON_AC_SEATS },
     reports: [],
     activity: [],
     tombstones: [],
@@ -192,6 +216,7 @@ function migrateFromV1(state: HallState): HallState {
           if (seat && occ && typeof occ.name === 'string' && occ.name.trim()) {
             const toStudent = (o: any): Student => ({
               name: String(o.name).trim(),
+              gender: normalizeGender(o.gender),
               phone: o.phone || undefined,
               feeAmount: Number(o.monthlyFee) || 0,
               feeStatus: o.feeStatus === 'PAID' ? 'PAID' : 'PENDING',
@@ -287,22 +312,67 @@ function migrateFromV1(state: HallState): HallState {
 let state: HallState | null = null;
 const listeners = new Set<() => void>();
 
+const clampCapacity = (n: unknown, fallback: number): number => {
+  const v = Math.floor(Number(n));
+  return Number.isFinite(v) && v >= 0 && v <= MAX_SEATS_PER_ZONE ? v : fallback;
+};
+
+/**
+ * Migration-safe normalisation: loose gender values are cleaned, capacity
+ * is inferred for older states that predate it, and the seats array is
+ * reconciled to capacity (missing codes added empty; empty seats beyond
+ * capacity dropped; an occupied seat beyond capacity expands capacity
+ * instead of ever losing a student).
+ */
+export function normalizeState(s: HallState): HallState {
+  const rawAc = (s.settings as any)?.acSeats;
+  const rawNonAc = (s.settings as any)?.nonAcSeats;
+  s.settings = { ...emptyState().settings, ...(s.settings || {}) };
+  const existing = Array.isArray(s.seats) ? s.seats : [];
+  const maxInZone = (zone: 'AC' | 'NON_AC') =>
+    existing.filter((x) => x.zone === zone).reduce((m, x) => Math.max(m, seatNumber(x.code)), 0);
+  let ac = clampCapacity(rawAc, maxInZone('AC') || DEFAULT_AC_SEATS);
+  let nonAc = clampCapacity(rawNonAc, maxInZone('NON_AC') || DEFAULT_NON_AC_SEATS);
+  for (const seat of existing) {
+    if (seat.student || seat.student2) {
+      if (seat.zone === 'AC') ac = Math.max(ac, seatNumber(seat.code));
+      else nonAc = Math.max(nonAc, seatNumber(seat.code));
+    }
+  }
+  s.settings.acSeats = ac;
+  s.settings.nonAcSeats = nonAc;
+  const byCode = new Map(existing.map((x) => [x.code, x]));
+  s.seats = emptySeats(ac, nonAc).map((fresh) => {
+    const old = byCode.get(fresh.code);
+    if (!old) return fresh;
+    for (const st of [old.student, old.student2]) {
+      if (st) {
+        const g = normalizeGender((st as any).gender);
+        if (g) st.gender = g; else delete st.gender;
+      }
+    }
+    return { ...fresh, student: old.student ?? null, student2: old.student2 ?? null, updatedAt: old.updatedAt };
+  });
+  return s;
+}
+export const normalizeStateGenders = normalizeState;
+
 export function getState(): HallState {
   if (state) return state;
   try {
     const raw = localStorage.getItem(STORE_KEY);
     if (raw) {
       const parsed = JSON.parse(raw) as HallState;
-      if (parsed && parsed.version === 3 && Array.isArray(parsed.seats) && parsed.seats.length === 100) {
-        state = { ...emptyState(), ...parsed };
+      if (parsed && parsed.version === 3 && Array.isArray(parsed.seats) && parsed.seats.length > 0) {
+        state = normalizeStateGenders({ ...emptyState(), ...parsed });
         return state;
       }
     }
     const rawV2 = localStorage.getItem(V2_STORE_KEY);
     if (rawV2) {
       const v2 = JSON.parse(rawV2);
-      if (v2 && Array.isArray(v2.seats) && v2.seats.length === 100) {
-        state = { ...emptyState(), ...v2, version: 3 as const, waitlist: [], expenses: [], reports: [], activity: [] };
+      if (v2 && Array.isArray(v2.seats) && v2.seats.length > 0) {
+        state = normalizeStateGenders({ ...emptyState(), ...v2, version: 3 as const, waitlist: [], expenses: [], reports: [], activity: [] });
         persist();
         return state as HallState;
       }
@@ -355,6 +425,8 @@ function stampChanges(prev: HallState, next: HallState, now: string) {
     if (!before || strip(before) !== strip(day)) day.updatedAt = now;
   }
   if (JSON.stringify(prev.settings) !== JSON.stringify(next.settings)) next.settingsUpdatedAt = now;
+  if (prev.settings.acSeats !== next.settings.acSeats || prev.settings.nonAcSeats !== next.settings.nonAcSeats)
+    next.capacityUpdatedAt = now;
   if (prev.userName !== next.userName) next.userNameUpdatedAt = now;
   if (next.tombstones && next.tombstones.length > 500)
     next.tombstones = next.tombstones.slice(-500);
@@ -374,7 +446,7 @@ export function update(mutator: (draft: HallState) => void): HallState {
 
 /** Replace state wholesale (sync apply): no stamping, persist + notify. */
 export function replaceState(next: HallState): HallState {
-  state = { ...emptyState(), ...next };
+  state = normalizeStateGenders({ ...emptyState(), ...next });
   persist();
   listeners.forEach((fn) => fn());
   return state;
@@ -394,6 +466,110 @@ export function __resetStore() {
 export function logActivity(draft: HallState, text: string) {
   draft.activity.unshift({ id: uid('act'), at: new Date().toISOString(), text });
   draft.activity = draft.activity.slice(0, 100);
+}
+
+/* ---------------- hall capacity + reset ---------------- */
+
+export interface CapacityPlan {
+  acSeats: number; nonAcSeats: number;
+  added: string[];          // seat codes that will be created
+  removed: string[];        // empty seat codes that will be removed
+  blocked: { code: string; names: string[] }[]; // occupied seats in the way
+  ok: boolean;
+}
+
+/** Preview a capacity change. Reducing only removes empty seats from the end. */
+export function planCapacityChange(s: HallState, acSeats: number, nonAcSeats: number): CapacityPlan {
+  const ac = clampCapacity(acSeats, s.settings.acSeats);
+  const nonAc = clampCapacity(nonAcSeats, s.settings.nonAcSeats);
+  const added: string[] = [], removed: string[] = [], blocked: CapacityPlan['blocked'] = [];
+  for (const [zone, target] of [['AC', ac], ['NON_AC', nonAc]] as const) {
+    const current = s.seats.filter((x) => x.zone === zone);
+    const currentMax = current.reduce((m, x) => Math.max(m, seatNumber(x.code)), 0);
+    for (let n = currentMax + 1; n <= target; n++) added.push(seatCode(zone, n));
+    for (const seat of current) {
+      if (seatNumber(seat.code) > target) {
+        const names = [seat.student, seat.student2].filter(Boolean).map((x) => x!.name);
+        if (names.length) blocked.push({ code: seat.code, names });
+        else removed.push(seat.code);
+      }
+    }
+  }
+  return { acSeats: ac, nonAcSeats: nonAc, added, removed, blocked, ok: blocked.length === 0 && ac + nonAc > 0 };
+}
+
+/**
+ * Apply a capacity change (blocked changes change nothing).
+ * Removed seats get tombstones so other devices do not resurrect them;
+ * added seats are stamped by update() so they win over old tombstones.
+ */
+export function changeCapacity(acSeats: number, nonAcSeats: number): CapacityPlan {
+  const plan = planCapacityChange(getState(), acSeats, nonAcSeats);
+  if (!plan.ok) return plan;
+  if (!plan.added.length && !plan.removed.length) return plan;
+  update((d) => {
+    const removedSet = new Set(plan.removed);
+    d.seats = d.seats.filter((x) => !removedSet.has(x.code));
+    d.tombstones = d.tombstones || [];
+    const now = new Date().toISOString();
+    for (const code of plan.removed) {
+      d.tombstones = d.tombstones.filter((x) => !(x.collection === 'seats' && x.id === code));
+      d.tombstones.push({ collection: 'seats', id: code, at: now });
+    }
+    for (const code of plan.added) {
+      const zone = code.startsWith('AC') ? 'AC' as const : 'NON_AC' as const;
+      if (!d.seats.some((x) => x.code === code)) d.seats.push({ code, zone, student: null });
+    }
+    d.seats.sort((a, b) => a.zone === b.zone ? seatNumber(a.code) - seatNumber(b.code) : a.zone === 'AC' ? -1 : 1);
+    d.settings.acSeats = plan.acSeats;
+    d.settings.nonAcSeats = plan.nonAcSeats;
+    logActivity(d, `Hall capacity changed: AC ${plan.acSeats}, Non-AC ${plan.nonAcSeats}` +
+      `${plan.added.length ? ` (+${plan.added.length} seats)` : ''}${plan.removed.length ? ` (-${plan.removed.length} seats)` : ''}`);
+  });
+  return plan;
+}
+
+/**
+ * Reset seating only: vacate every seat, keep fees history, reports,
+ * settings, capacity and everything else. Vacated seats are stamped by
+ * update(), so the reset wins on every synced device.
+ * Returns how many students were removed.
+ */
+export function resetSeating(): number {
+  const removed = allStudents(getState()).length;
+  update((d) => {
+    for (const seat of d.seats) { seat.student = null; seat.student2 = null; }
+    logActivity(d, `Seating reset: ${removed} student${removed === 1 ? '' : 's'} removed, all seats vacated`);
+  });
+  return removed;
+}
+
+/**
+ * Full data reset: seating, fees, attendance, repairs, notices, chat,
+ * memories, waitlist, expenses, reports, activity and learned name.
+ * Settings (hall name, capacity, fees defaults, report time) are kept.
+ * Deletions are tombstoned (id collections by update(); attendance, chat
+ * and activity explicitly) so synced devices cannot resurrect old data.
+ */
+export function resetAllData(): number {
+  const removed = allStudents(getState()).length;
+  update((d) => {
+    const now = new Date().toISOString();
+    d.tombstones = d.tombstones || [];
+    const bury = (collection: string, id: string) => {
+      if (!d.tombstones!.some((x) => x.collection === collection && x.id === id))
+        d.tombstones!.push({ collection, id, at: now });
+    };
+    for (const day of d.attendance) bury('attendance', day.date);
+    for (const m of d.chat) bury('chat', m.id);
+    for (const a of d.activity) bury('activity', a.id);
+    for (const seat of d.seats) { seat.student = null; seat.student2 = null; }
+    d.fees = []; d.attendance = []; d.repairs = []; d.notices = [];
+    d.chat = []; d.memories = []; d.waitlist = []; d.expenses = [];
+    d.reports = []; d.activity = []; d.userName = null;
+    logActivity(d, 'Full data reset: all records cleared (settings kept)');
+  });
+  return removed;
 }
 
 export interface StudentRow { seatCode: string; zone: 'AC' | 'NON_AC'; slot: 1 | 2; student: Student; }
@@ -424,6 +600,9 @@ export interface DerivedStats {
   todayAttendance: AttendanceDay;
   openRepairs: number;
   totalStudents: number;
+  maleCount: number;
+  femaleCount: number;
+  genderUnknownCount: number;
   dualSeats: number;
   waitlistCount: number;
   monthFees: number;
@@ -464,6 +643,9 @@ export function deriveStats(s: HallState, date = todayStr()): DerivedStats {
       { date, morning: 0, afternoon: 0, evening: 0 },
     openRepairs: s.repairs.filter((r) => r.status === 'OPEN').length,
     totalStudents: rows.length,
+    maleCount: rows.filter((r) => normalizeGender(r.student.gender) === 'MALE').length,
+    femaleCount: rows.filter((r) => normalizeGender(r.student.gender) === 'FEMALE').length,
+    genderUnknownCount: rows.filter((r) => !normalizeGender(r.student.gender)).length,
     dualSeats: s.seats.filter((x) => x.student && x.student2).length,
     waitlistCount: s.waitlist.length,
     monthFees: s.fees.filter((f) => f.date.startsWith(date.slice(0, 7))).reduce((a, f) => a + f.amount, 0),
@@ -502,6 +684,7 @@ export function buildTodayReport(s: HallState, date = todayStr()): string {
     ``,
     `👥 Active students: ${st.occupied}/${st.totalSeats} (AC ${st.acOccupied}/${st.acTotal}, Non-AC ${st.naOccupied}/${st.naTotal})`,
     `🧑‍🎓 Total students: ${st.totalStudents}, Waitlist: ${st.waitlistCount}`,
+    `👫 Male: ${st.maleCount}, Female: ${st.femaleCount}${st.genderUnknownCount ? ` (gender not set: ${st.genderUnknownCount})` : ''}`,
     `📆 This month — Collected: ₹${st.monthFees.toLocaleString('en-IN')}, Expenses: ₹${st.monthExpenses.toLocaleString('en-IN')}, Net: ₹${st.monthNet.toLocaleString('en-IN')}`,
     `🆕 New admissions today: ${st.todayAdmissions}`,
     `💰 Fee collected today: ₹${st.todayFees.total.toLocaleString('en-IN')} (${st.todayFees.count} payments)`,

@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth, excel, attach, sync } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel, attach, sync, utils } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -289,13 +289,13 @@ check('v2 store upgrade to v3', () => {
   // bad seat, plain number without zone
   const upload = [
     excel.TEMPLATE_HEADERS,
-    ['AC-01', 'AC', 1, 'Kavya', '9876543210', 1500, 'PAID', '01/12/2026', '01/01/2027', 'full', 'UPSC'],
-    ['NA-01', 'Non-AC', 1, 'Priya', '', 1000, 'PENDING', '', '', 'evening', ''],
-    ['AC-02', 'AC', 1, 'Ravi Kumar', '9123456780', 1500, 'PAID', '2026-12-15', '2027-01-15', 'morning', ''],
-    ['AC-03', 'AC', 1, '', '', '', '', '', '', '', ''],
-    ['2', 'Non-AC', 1, 'Anitha', '', '', '', '', '', '', ''],
-    ['AC-99', 'AC', 1, 'Ghost', '', '', '', '', '', '', ''],
-    ['5', '', 1, 'NoZone', '', '', '', '', '', '', ''],
+    ['AC-01', 'AC', 1, 'Kavya', 'Female', '9876543210', 1500, 'PAID', '01/12/2026', '01/01/2027', 'full', 'UPSC'],
+    ['NA-01', 'Non-AC', 1, 'Priya', 'F', '', 1000, 'PENDING', '', '', 'evening', ''],
+    ['AC-02', 'AC', 1, 'Ravi Kumar', 'Male', '9123456780', 1500, 'PAID', '2026-12-15', '2027-01-15', 'morning', ''],
+    ['AC-03', 'AC', 1, '', '', '', '', '', '', '', '', ''],
+    ['2', 'Non-AC', 1, 'Anitha', 'Female', '', '', '', '', '', '', ''],
+    ['AC-99', 'AC', 1, 'Ghost', '', '', '', '', '', '', '', ''],
+    ['5', '', 1, 'NoZone', '', '', '', '', '', '', '', ''],
   ];
   const bytes = excel.buildXlsxBytes([{ name: 'Seating', rows: upload }]);
   const grid = await excel.parseXlsxGrid(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
@@ -329,7 +329,7 @@ check('v2 store upgrade to v3', () => {
 
   // vacate-on-empty: sheet row present, name blank
   const vacPlan = excel.buildImportPlan(
-    [excel.TEMPLATE_HEADERS, ['AC-02', 'AC', 1, '', '', '', '', '', '', '', '']],
+    [excel.TEMPLATE_HEADERS, ['AC-02', 'AC', 1, '', '', '', '', '', '', '', '', '']],
     store.getState());
   check('empty name vacates occupied seat', () => {
     assert.equal(vacPlan.counts.vacate, 1);
@@ -693,7 +693,7 @@ check('data attachment: csv context + seating import detection', () => {
   // xlsx attachment path: parse + detect
   const bytes = excel.buildXlsxBytes([{ name: 'Seating', rows: [
     excel.TEMPLATE_HEADERS,
-    ['AC-20', 'AC', 1, 'Divya', '', 1500, 'PAID', '', '', 'full', ''],
+    ['AC-20', 'AC', 1, 'Divya', 'Female', '', 1500, 'PAID', '', '', 'full', ''],
   ] }]);
   const grid = await excel.parseXlsxGrid(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
   check('xlsx attachment: parsed and seating plan detected', () => {
@@ -803,5 +803,236 @@ check('data attachment: csv context + seating import detection', () => {
   });
 }
 
+
+
+// 17. Gender: seat colours data, Excel column, bot counts, sync preservation
+{
+  check('normalizeGender accepts M/F/Male/Female/abbayi/ammayi', () => {
+    assert.equal(store.normalizeGender('M'), 'MALE');
+    assert.equal(store.normalizeGender('male'), 'MALE');
+    assert.equal(store.normalizeGender('abbayi'), 'MALE');
+    assert.equal(store.normalizeGender('F'), 'FEMALE');
+    assert.equal(store.normalizeGender('Female'), 'FEMALE');
+    assert.equal(store.normalizeGender('ammayi'), 'FEMALE');
+    assert.equal(store.normalizeGender(''), undefined);
+    assert.equal(store.normalizeGender('xyz'), undefined);
+    assert.equal(store.normalizeGender(undefined), undefined);
+  });
+
+  store.__resetStore(); backing.clear(); store.getState();
+  check('bot admission understands male/female/abbayi/ammayi', () => {
+    let r = bot.handleLocally('Kavya female AC-12 seat ki join ayindi, fee 1500');
+    assert.equal(r.changed, true);
+    assert.match(r.reply, /female, pink seat/);
+    assert.equal(store.findSeat(store.getState(), 'AC-12').student.name, 'Kavya');
+    assert.equal(store.findSeat(store.getState(), 'AC-12').student.gender, 'FEMALE');
+    r = bot.handleLocally('Ravi abbayi NA-05 seat ki join ayadu, fee 1000');
+    assert.equal(store.findSeat(store.getState(), 'NA-05').student.name, 'Ravi');
+    assert.equal(store.findSeat(store.getState(), 'NA-05').student.gender, 'MALE');
+    r = bot.handleLocally('add Sneha ammayi to NA-06');
+    assert.equal(store.findSeat(store.getState(), 'NA-06').student.name, 'Sneha');
+    assert.equal(store.findSeat(store.getState(), 'NA-06').student.gender, 'FEMALE');
+  });
+  check('bot gender counts in English (incl. eni ammayilu)', () => {
+    let r = bot.handleLocally('how many female students are there?');
+    assert.match(r.reply, /2 female students/);
+    assert.match(r.reply, /Male students: 1/);
+    r = bot.handleLocally('eni ammayilu unnaru');
+    assert.match(r.reply, /2 female students/);
+    r = bot.handleLocally('eni abbayilu unnaru?');
+    assert.match(r.reply, /1 male students/);
+    r = bot.handleLocally('what can you do?');
+    assert.match(r.reply, /male\/female counts/);
+    const st = store.deriveStats(store.getState());
+    assert.equal(st.maleCount, 1);
+    assert.equal(st.femaleCount, 2);
+    assert.equal(st.genderUnknownCount, 0);
+    assert.match(store.buildTodayReport(store.getState()), /Male: 1, Female: 2/);
+  });
+
+  check('excel template has Gender column prefilled with current values', () => {
+    const sheets = excel.templateSheets(store.getState());
+    assert.equal(excel.TEMPLATE_HEADERS[4], 'Gender');
+    assert.equal(sheets[0].rows[0][4], 'Gender');
+    const ac12 = sheets[0].rows.find((r) => r[0] === 'AC-12');
+    assert.equal(ac12[3], 'Kavya');
+    assert.equal(ac12[4], 'Female');
+    const na05 = sheets[0].rows.find((r) => r[0] === 'NA-05');
+    assert.equal(na05[4], 'Male');
+    assert.ok(sheets[1].rows.some((r) => String(r[0]).includes('Gender: Male or Female')));
+  });
+  check('excel import parses Gender M/F/Male/Female, blank keeps existing', () => {
+    const plan = excel.buildImportPlan([
+      ['Seat', 'Name', 'Gender', 'Fee', 'Fee Status'],
+      ['AC-02', 'Meena', 'F', '1500', 'PAID'],
+      ['AC-03', 'Arun', 'Male', '1500', 'PENDING'],
+      ['AC-04', 'Divya', 'female', '1500', 'PAID'],
+      ['AC-05', 'Kiran', 'M', '1500', 'PAID'],
+      ['AC-12', 'Kavya', '', '1500', 'PAID'],
+    ], store.getState());
+    const bySeat = Object.fromEntries(plan.rows.map((r) => [r.seatCode, r.student?.gender]));
+    assert.deepEqual(bySeat, { 'AC-02': 'FEMALE', 'AC-03': 'MALE', 'AC-04': 'FEMALE', 'AC-05': 'MALE', 'AC-12': 'FEMALE' });
+    excel.applyImportPlan(plan);
+    const st = store.deriveStats(store.getState());
+    assert.equal(st.femaleCount, 4);
+    assert.equal(st.maleCount, 3);
+  });
+  check('csv export includes Gender and re-imports it', () => {
+    const csv = utils.seatsCsv(store.getState());
+    assert.match(csv.split('\n')[0], /Name,Gender,Phone/);
+    assert.match(csv, /Kavya,Female/);
+    assert.match(csv, /Ravi,Male/);
+    const plan = excel.buildImportPlan(excel.parseCsvGrid(csv), store.getState());
+    assert.equal(plan.rows.find((r) => r.seatCode === 'AC-12').student.gender, 'FEMALE');
+    assert.equal(plan.counts.skipped, 0);
+  });
+  check('sync merge preserves gender (tie blank vs known, both directions)', () => {
+    const base = () => { store.__resetStore(); return JSON.parse(JSON.stringify(store.getState())); };
+    const T = '2026-12-31T10:00:00.000Z';
+    const mk = (gender) => ({ name: 'Kavya', ...(gender ? { gender } : {}), feeAmount: 1500, feeStatus: 'PAID', joinedDate: '2026-12-01', expiryDate: '2027-01-01' });
+    const a = base(), b = base();
+    const sa = a.seats.find((x) => x.code === 'AC-01'); sa.student = mk(null); sa.updatedAt = T;
+    const sb = b.seats.find((x) => x.code === 'AC-01'); sb.student = mk('FEMALE'); sb.updatedAt = T;
+    assert.equal(sync.mergeStates(a, b).seats.find((x) => x.code === 'AC-01').student.gender, 'FEMALE');
+    assert.equal(sync.mergeStates(b, a).seats.find((x) => x.code === 'AC-01').student.gender, 'FEMALE');
+    // loose values from another device are normalised, not dropped
+    const c = base();
+    const sc = c.seats.find((x) => x.code === 'AC-02'); sc.student = mk('female'); sc.updatedAt = T;
+    assert.equal(sync.mergeStates(base(), c).seats.find((x) => x.code === 'AC-02').student.gender, 'FEMALE');
+  });
+}
+
+
+// 18. Hall capacity + reset seating / full reset
+{
+  const stu = (name, gender) => ({ name, ...(gender ? { gender } : {}), feeAmount: 1500, feeStatus: 'PAID', joinedDate: '2026-12-01', expiryDate: '2027-01-01' });
+  store.__resetStore(); backing.clear(); store.getState();
+
+  check('capacity increase adds seats with next codes, template adapts', () => {
+    const plan = store.changeCapacity(70, 60);
+    assert.equal(plan.ok, true);
+    assert.equal(plan.added.length, 30); // AC-56..70 + NA-46..60
+    assert.ok(plan.added.includes('AC-70') && plan.added.includes('NA-60'));
+    const s = store.getState();
+    assert.equal(s.seats.length, 130);
+    assert.equal(s.settings.acSeats, 70);
+    assert.equal(s.settings.nonAcSeats, 60);
+    const st = store.deriveStats(s);
+    assert.equal(st.totalSeats, 130);
+    assert.equal(st.acTotal, 70);
+    assert.equal(st.naTotal, 60);
+    const sheets = excel.templateSheets(s);
+    assert.equal(sheets[0].rows.length, 131); // header + 130 seats
+    assert.equal(sheets[0].rows[130][0], 'NA-60');
+    const r = bot.handleLocally('hall capacity enti?');
+    assert.match(r.reply, /capacity is 130 seats/);
+    assert.match(r.reply, /AC 70, Non-AC 60/);
+  });
+
+  check('capacity reduce blocked when end seats occupied, allowed when empty', () => {
+    store.update((d) => { d.seats.find((x) => x.code === 'AC-70').student = stu('Kavya', 'FEMALE'); });
+    const blocked = store.changeCapacity(69, 60);
+    assert.equal(blocked.ok, false);
+    assert.deepEqual(blocked.blocked, [{ code: 'AC-70', names: ['Kavya'] }]);
+    assert.equal(store.getState().seats.length, 130); // nothing changed
+    const r = bot.handleLocally('AC seats 69 chey');
+    assert.equal(r.changed, false);
+    assert.match(r.reply, /AC-70 \(Kavya\)/);
+    // vacate, then reduction works and tombstones the removed seat
+    store.update((d) => { d.seats.find((x) => x.code === 'AC-70').student = null; });
+    const plan = store.changeCapacity(69, 60);
+    assert.equal(plan.ok, true);
+    assert.deepEqual(plan.removed, ['AC-70']);
+    const s = store.getState();
+    assert.equal(s.seats.length, 129);
+    assert.ok(s.tombstones.some((x) => x.collection === 'seats' && x.id === 'AC-70'));
+  });
+
+  check('sync: capacity reduction + reset do not resurrect on other devices', () => {
+    const reduced = JSON.parse(JSON.stringify(store.getState()));
+    // other device still has AC-70 (empty, older) and an occupant on AC-01
+    const other = JSON.parse(JSON.stringify(reduced));
+    other.seats.push({ code: 'AC-70', zone: 'AC', student: null, updatedAt: '2026-12-01T00:00:00.000Z' });
+    other.settings.acSeats = 70;
+    other.capacityUpdatedAt = '2026-12-01T00:00:00.000Z';
+    const m = sync.mergeStates(reduced, other);
+    assert.equal(m.seats.some((x) => x.code === 'AC-70'), false);
+    assert.equal(m.settings.acSeats, 69);
+    // re-adding AC-70 later beats the old tombstone
+    store.changeCapacity(70, 60);
+    const readded = JSON.parse(JSON.stringify(store.getState()));
+    const m2 = sync.mergeStates(readded, reduced);
+    assert.equal(m2.seats.some((x) => x.code === 'AC-70'), true);
+    assert.equal(m2.settings.acSeats, 70);
+  });
+
+  check('bot reset: casual mention never resets, confirm phrase does', () => {
+    store.update((d) => {
+      d.seats.find((x) => x.code === 'AC-01').student = stu('Kavya', 'FEMALE');
+      d.seats.find((x) => x.code === 'NA-01').student = stu('Ravi', 'MALE');
+      d.fees.push({ id: 'fee-keep', date: store.todayStr(), studentName: 'Kavya', amount: 1500 });
+    });
+    let r = bot.handleLocally('reset seating');
+    assert.equal(r.changed, false);
+    assert.match(r.reply, /NOT reset anything/);
+    assert.match(r.reply, /confirm reset seating/);
+    assert.equal(store.deriveStats(store.getState()).totalStudents, 2);
+    r = bot.handleLocally('reset seating option unda?');
+    assert.equal(r.changed, false);
+    assert.equal(store.deriveStats(store.getState()).totalStudents, 2);
+    const before = JSON.parse(JSON.stringify(store.getState()));
+    r = bot.handleLocally('confirm reset seating');
+    assert.equal(r.changed, true);
+    const s = store.getState();
+    assert.equal(store.deriveStats(s).totalStudents, 0);
+    assert.equal(s.fees.length, 1); // fees history kept
+    assert.equal(s.settings.acSeats, 70); // capacity kept
+    // merge with the pre-reset device: seats stay empty
+    const m = sync.mergeStates(s, before);
+    assert.equal(store.deriveStats(m).totalStudents, 0);
+    assert.equal(m.fees.length, 1);
+  });
+
+  check('full reset clears records + tombstones stop resurrection', () => {
+    store.update((d) => {
+      d.seats.find((x) => x.code === 'AC-02').student = stu('Meena', 'FEMALE');
+      d.attendance.push({ date: store.todayStr(), morning: 10, afternoon: 5, evening: 8 });
+      d.chat.push({ id: 'chat-old', role: 'user', text: 'hi', at: '2026-12-01T00:00:00.000Z' });
+      d.repairs.push({ id: 'rep-old', title: 'Fan', detail: 'noise', location: 'AC-02', status: 'OPEN', createdAt: '2026-12-01T00:00:00.000Z' });
+      d.userName = 'Deepthi';
+    });
+    const before = JSON.parse(JSON.stringify(store.getState()));
+    let r = bot.handleLocally('reset all data');
+    assert.equal(r.changed, false);
+    assert.equal(store.deriveStats(store.getState()).totalStudents, 1);
+    r = bot.handleLocally('confirm reset all data');
+    assert.equal(r.changed, true);
+    const s = store.getState();
+    assert.equal(store.deriveStats(s).totalStudents, 0);
+    assert.equal(s.fees.length, 0);
+    assert.equal(s.attendance.length, 0);
+    assert.equal(s.repairs.length, 0);
+    assert.equal(s.chat.length, 0);
+    assert.equal(s.userName, null);
+    assert.equal(s.settings.acSeats, 70); // settings + capacity kept
+    const m = sync.mergeStates(s, before);
+    assert.equal(store.deriveStats(m).totalStudents, 0);
+    assert.equal(m.fees.length, 0);
+    assert.equal(m.attendance.length, 0);
+    assert.equal(m.repairs.length, 0);
+    assert.equal(m.chat.length, 0);
+    assert.equal(m.userName, null);
+  });
+
+  check('bot capacity change command adds chairs', () => {
+    const r = bot.handleLocally('AC seats 75 chey');
+    assert.equal(r.changed, true);
+    assert.match(r.reply, /AC 75 seats, Non-AC 60 seats \(total 135\)/);
+    assert.ok(store.findSeat(store.getState(), 'AC-75'));
+    // back to default-ish for any later checks
+    store.changeCapacity(55, 45);
+    assert.equal(store.getState().seats.length, 100);
+  });
+}
 
 console.log(`\nAll ${passed} checks passed.`);

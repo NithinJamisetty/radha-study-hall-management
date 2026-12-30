@@ -12,8 +12,9 @@
  *    if that is unavailable, deepuu says so honestly.
  */
 import {
-  HallState, Shift, addDays, buildTodayReport, deriveStats, findSeat,
-  findStudentSeat, getState, logActivity, todayStr, uid, update,
+  Gender, HallState, Shift, addDays, buildTodayReport, changeCapacity, deriveStats, findSeat,
+  findStudentSeat, getState, logActivity, planCapacityChange, resetAllData, resetSeating,
+  todayStr, uid, update,
 } from './store.ts';
 
 export interface BotReply {
@@ -57,6 +58,13 @@ function shiftIn(lower: string): Shift | null {
   if (/\bmorning\b/.test(lower)) return 'morning';
   if (/\bafternoon\b/.test(lower)) return 'afternoon';
   if (/\bevening\b/.test(lower)) return 'evening';
+  return null;
+}
+
+/** Gender mentioned in a message (female checked first: it contains "male"). */
+function genderIn(lower: string): Gender | null {
+  if (/female|ammayi|ammai|\bgirl\b/.test(lower)) return 'FEMALE';
+  if (/\bmale\b|abbayi|abbai|\bboy\b/.test(lower)) return 'MALE';
   return null;
 }
 
@@ -161,7 +169,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Excel bulk upload help
   if (/(excel|sheet upload|bulk)/.test(lower)) {
     return {
-      reply: `Go to the Seating page${name(s)} 📊 Download the template, fill in the names, then use "Excel upload". You'll see a preview first — seating updates all at once when you confirm. An empty name vacates that seat.`,
+      reply: `Go to the Seating page${name(s)} 📊 Download the template, fill in the names and Gender column (Male/Female), then use "Excel upload". You'll see a preview first — seating updates all at once when you confirm. An empty name vacates that seat.`,
       changed: false,
     };
   }
@@ -169,7 +177,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Capabilities
   if (/(what can you do|em cheyagalaru|emi cheyagalaru|help)/.test(lower)) {
     return {
-      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data\n• Record admissions, fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Read pictures and files you attach here — a fee receipt, seating photo, Excel sheet or list — and answer about them\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
+      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data — including male/female counts (seats are blue for male, pink for female)\n• Record admissions (say male/female and I will colour the seat), fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Read pictures and files you attach here — a fee receipt, seating photo, Excel sheet or list — and answer about them\n• Change hall capacity (say \u201cAC seats 70\u201d) and reset seating — only after you confirm in chat\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
       changed: false,
     };
   }
@@ -180,6 +188,55 @@ export function handleLocally(rawText: string): BotReply | null {
     const content = teach[1].trim();
     update((d) => { d.memories.unshift({ id: uid('mem'), title: content.slice(0, 40), content, learnedAt: new Date().toISOString() }); logActivity(d, `Memory learned: ${content}`); });
     return { reply: `Got it${name(s)}, I'll remember that ✓ "${content}"`, changed: true };
+  }
+
+  // Reset: NEVER on a casual mention — exact confirmation phrase required.
+  if (/^confirm reset seating[.!]?$/.test(lower)) {
+    const removed = resetSeating();
+    return {
+      reply: `✅ Seating reset done${name(s)}. ${removed} student${removed === 1 ? '' : 's'} removed and every seat is now empty. Fees history, reports and settings are kept, and the reset syncs to all devices.`,
+      changed: true,
+    };
+  }
+  if (/^confirm reset all data[.!]?$/.test(lower)) {
+    const removed = resetAllData();
+    return {
+      reply: `✅ Full data reset done${name(s)}. ${removed} student${removed === 1 ? '' : 's'} and all records (fees, attendance, repairs, notices, waitlist, expenses, reports, chat) are cleared. Settings and hall capacity are kept, and the reset syncs to all devices.`,
+      changed: true,
+    };
+  }
+  if (/reset/.test(lower) && /(seating|seat|hall|data|all|everything)/.test(lower)) {
+    const full = /(all|everything|full|data)/.test(lower) && !/seating only/.test(lower);
+    return {
+      reply: full
+        ? `⚠️ Careful${name(s)} — a full reset clears ${st.totalStudents} students and all records (fees, attendance, repairs, reports, chat) on every device. Settings and capacity stay. I have NOT reset anything.\n\nIf you are sure, type exactly: confirm reset all data\nFor seating only (keep fees history and reports), type: confirm reset seating`
+        : `⚠️ Careful${name(s)} — resetting seating removes ${st.totalStudents} student${st.totalStudents === 1 ? '' : 's'} from ${st.occupied} occupied seats on every device. Fees history, reports and settings stay. I have NOT reset anything.\n\nTip: download an Excel backup from the Seating page first. If you are sure, type exactly: confirm reset seating`,
+      changed: false,
+    };
+  }
+
+  // Capacity change: "AC seats 70 chey" / "set Non-AC seats to 60"
+  const capHit = lower.match(/\b(non[- ]?ac|ac)\s+(?:seats?|chairs?)\s+(?:to\s+)?(\d{1,3})\b/);
+  if (capHit && /(set|change|chey|increase|decrease|make|kavali|update)/.test(lower) && !isQuestion(lower)) {
+    const zone = /non/.test(capHit[1]) ? 'NON_AC' : 'AC';
+    const target = Number(capHit[2]);
+    const ac = zone === 'AC' ? target : s.settings.acSeats;
+    const nonAc = zone === 'NON_AC' ? target : s.settings.nonAcSeats;
+    const plan = planCapacityChange(s, ac, nonAc);
+    if (!plan.ok) {
+      return {
+        reply: plan.blocked.length
+          ? `I cannot reduce ${zone === 'AC' ? 'AC' : 'Non-AC'} seats to ${target}${name(s)} — these seats are occupied: ${plan.blocked.map((b) => `${b.code} (${b.names.join(', ')})`).join('; ')}. Vacate or move them first. Nothing was changed.`
+          : `That capacity does not work${name(s)} — the hall needs at least 1 seat. Nothing was changed.`,
+        changed: false,
+      };
+    }
+    changeCapacity(ac, nonAc);
+    const now = getState();
+    return {
+      reply: `✅ Hall capacity updated${name(s)}: AC ${now.settings.acSeats} seats, Non-AC ${now.settings.nonAcSeats} seats (total ${now.settings.acSeats + now.settings.nonAcSeats}).${plan.added.length ? ` Added ${plan.added.join(', ')}.` : ''}${plan.removed.length ? ` Removed empty seats ${plan.removed.join(', ')}.` : ''} It syncs to all devices.`,
+      changed: true,
+    };
   }
 
   // Waitlist add: "Ravi ni waitlist lo add chey, AC kavali" / question
@@ -292,13 +349,14 @@ export function handleLocally(rawText: string): BotReply | null {
     const code = seatCodeIn(text);
     const seatByCode = code ? findSeat(s, code) : undefined;
     const nameHit = text.match(/^([A-Za-z][A-Za-z ]{1,30}?)\s+(?:₹|rs\.?|\d|fee|paid|katt)/i);
-    const seatByName = nameHit ? findStudentSeat(s, nameHit[1]) : undefined;
+    const feeName = nameHit ? nameHit[1].replace(/\b(male|female|abbayi|abbai|ammayi|ammai|boy|girl)\b/gi, ' ').trim() : '';
+    const seatByName = feeName ? findStudentSeat(s, feeName) : undefined;
     const seat = seatByCode?.student ? seatByCode : seatByName;
     if (amount) {
       update((d) => {
         d.fees.push({
           id: uid('fee'), date: todayStr(),
-          studentName: seat?.student?.name ?? (nameHit ? nameHit[1].trim() : 'Collection'),
+          studentName: seat?.student?.name ?? (feeName || 'Collection'),
           seatCode: seat?.code, amount,
         });
         if (seat) {
@@ -322,21 +380,24 @@ export function handleLocally(rawText: string): BotReply | null {
   if (/(join|admission|add|assign|seat ki|kotha student|new student)/.test(lower) && !isQuestion(lower)) {
     const code = seatCodeIn(text);
     const nameHit =
-      text.match(/^([A-Za-z][A-Za-z ]{1,30}?)\s+(?:AC|NA|A)-?\d/i) ||
       text.match(/(?:add|assign)\s+([A-Za-z][A-Za-z ]{1,30}?)\s+(?:to|ki)\b/i) ||
+      text.match(/^([A-Za-z][A-Za-z ]{1,30}?)\s+(?:AC|NA|A)-?\d/i) ||
       text.match(/([A-Za-z][A-Za-z ]{1,30}?)\s+(?:join|admission)/i);
     if (code && nameHit) {
       const seat = findSeat(s, code);
-      if (!seat) return { reply: `There is no seat ${code}${name(s)}. Seats run from AC-01 to AC-55 and NA-01 to NA-45.`, changed: false };
+      if (!seat) return { reply: `There is no seat ${code}${name(s)}. Seats run from AC-01 to AC-${String(s.settings.acSeats).padStart(2, '0')} and NA-01 to NA-${String(s.settings.nonAcSeats).padStart(2, '0')} (hall capacity ${s.settings.acSeats + s.settings.nonAcSeats}).`, changed: false };
       if (seat.student && !/(shared|dual|second|rendova|share)/.test(lower)) return { reply: `Seat ${code} already has ${seat.student.name}${name(s)}. Say "shared" to add as a shared seat, or choose another seat. Nothing was changed.`, changed: false };
       if (seat.student && seat.student2) return { reply: `Seat ${code} already has two students${name(s)} (${seat.student.name}, ${seat.student2.name}). There is no room for another.`, changed: false };
       const fee = amountIn(text) ?? 0;
-      const studentName = nameHit[1].trim().replace(/\s+/g, ' ');
+      const gender = genderIn(lower);
+      const studentName = nameHit[1]
+        .replace(/\b(male|female|abbayi|abbai|ammayi|ammai|boy|girl)\b/gi, ' ')
+        .trim().replace(/\s+/g, ' ');
       const asSecond = Boolean(seat.student);
       update((d) => {
         const target = findSeat(d, code)!;
         const rec: import('./store.ts').Student = {
-          name: studentName, feeAmount: fee,
+          name: studentName, gender: gender ?? undefined, feeAmount: fee,
           feeStatus: (fee > 0 && /(paid|katt)/.test(lower) ? 'PAID' : 'PENDING') as 'PAID' | 'PENDING',
           joinedDate: todayStr(), expiryDate: addDays(todayStr(), 30),
           shift: (shift ?? 'full') as import('./store.ts').Student['shift'],
@@ -345,15 +406,32 @@ export function handleLocally(rawText: string): BotReply | null {
         logActivity(d, `Admission: ${studentName} → ${code}${asSecond ? ' (shared)' : ''}`);
       });
       return {
-        reply: `✅ ${studentName} added to seat ${code}${asSecond ? ' as a shared seat' : ''}${name(s)}. Fee ${inr(fee)}, status ${fee > 0 && /(paid|katt)/.test(lower) ? 'PAID' : 'PENDING'}, expiry ${addDays(todayStr(), 30)}. Active students now: ${deriveStats(getState()).totalStudents}.`,
+        reply: `✅ ${studentName} added to seat ${code}${asSecond ? ' as a shared seat' : ''}${name(s)}${gender ? ` (${gender === 'FEMALE' ? 'female, pink seat' : 'male, blue seat'})` : ''}. Fee ${inr(fee)}, status ${fee > 0 && /(paid|katt)/.test(lower) ? 'PAID' : 'PENDING'}, expiry ${addDays(todayStr(), 30)}. Active students now: ${deriveStats(getState()).totalStudents}.`,
         changed: true,
       };
     }
-    return { reply: `For an admission, tell me the student name and seat${name(s)} — for example: "Kavya joined seat AC-12, fee 1500".`, changed: false };
+    return { reply: `For an admission, tell me the student name and seat${name(s)} — for example: "Kavya female joined seat AC-12, fee 1500".`, changed: false };
   }
 
   /* -------- exact data answers -------- */
-  if (isQuestion(lower) || /(entha|enni|eni\b|how many|how much|chair|seating|non[- ]?ac)/.test(lower)) {
+  if (isQuestion(lower) || /(entha|enni|eni\b|how many|how much|chair|seating|non[- ]?ac|ammayi|ammai|abbayi|abbai|female|male|gender)/.test(lower)) {
+    if (/(female|male|ammayi|ammai|abbayi|abbai|gender)/.test(lower)) {
+      const asked = genderIn(lower);
+      const both = /female/.test(lower) && /\bmale\b/.test(lower.replace(/female/g, ''));
+      const unknown = st.genderUnknownCount ? ` Gender is not set for ${st.genderUnknownCount} student${st.genderUnknownCount === 1 ? '' : 's'} yet — set it in the seat editor or Excel Gender column and their seats will turn blue/pink.` : '';
+      if (asked && !both && !/gender/.test(lower)) {
+        const n = asked === 'FEMALE' ? st.femaleCount : st.maleCount;
+        const other = asked === 'FEMALE' ? st.maleCount : st.femaleCount;
+        return {
+          reply: `There are ${n} ${asked === 'FEMALE' ? 'female' : 'male'} students${name(s)} (${asked === 'FEMALE' ? 'pink' : 'blue'} seats). ${asked === 'FEMALE' ? 'Male' : 'Female'} students: ${other}. Total students: ${st.totalStudents}.${unknown}`,
+          changed: false,
+        };
+      }
+      return {
+        reply: `Male students: ${st.maleCount} (blue seats), female students: ${st.femaleCount} (pink seats)${name(s)}. Total students: ${st.totalStudents}.${unknown}`,
+        changed: false,
+      };
+    }
     if (/(pending|due|kattaledu|overdue)/.test(lower) && /(fee|student|evaru|who)/.test(lower)) {
       const pending = s.seats.filter((x) => x.student?.feeStatus === 'PENDING');
       if (!pending.length) return { reply: `No pending fees${name(s)} 🎉 Everyone has paid.`, changed: false };
@@ -372,7 +450,7 @@ export function handleLocally(rawText: string): BotReply | null {
       if (!open.length) return { reply: `No open repairs${name(s)} ✓`, changed: false };
       return { reply: `There are ${open.length} open repairs${name(s)}:\n${open.slice(0, 10).map((r) => `• ${r.title} (${r.location}) — ${r.detail}`).join('\n')}`, changed: false };
     }
-    if (/(seat|chair|seating|empty|khali|vacant|non[- ]?ac|\bac\b)/.test(lower)) {
+    if (/(seat|chair|seating|capacity|empty|khali|vacant|non[- ]?ac|\bac\b)/.test(lower)) {
       const emptyAc = s.seats.filter((x) => x.zone === 'AC' && !x.student).map((x) => x.code);
       const emptyNa = s.seats.filter((x) => x.zone === 'NON_AC' && !x.student).map((x) => x.code);
       const asksNonAc = /non[- ]?ac/.test(lower);
@@ -384,7 +462,7 @@ export function handleLocally(rawText: string): BotReply | null {
         return { reply: `There are ${st.acTotal} AC seats${name(s)}. Empty right now: ${emptyAc.length}.\nEmpty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}`, changed: false };
       }
       return {
-        reply: `There are ${st.totalSeats} seats in total${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty right now: ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}\nNon-AC empty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`,
+        reply: `Hall capacity is ${st.totalSeats} seats in total${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty right now: ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}\nNon-AC empty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`,
         changed: false,
       };
     }
@@ -408,7 +486,7 @@ function systemPrompt(s: HallState): string {
     s.userName
       ? `The user's name is ${s.userName}. Call them ${s.userName} naturally, not in every line.`
       : `You do not know the user's name yet. Never assume one; if it comes up, ask.`,
-    `Live hall data (only source of truth, never invent numbers): Active students ${st.occupied}/${st.totalSeats} (AC ${st.acOccupied}/${st.acTotal}, Non-AC ${st.naOccupied}/${st.naTotal}), empty seats ${st.empty}, fees collected today ₹${st.todayFees.total} from ${st.todayFees.count} payments, fees pending ${st.pendingFeeCount} students (₹${st.pendingFeeAmount}), attendance today morning ${st.todayAttendance.morning} afternoon ${st.todayAttendance.afternoon} evening ${st.todayAttendance.evening}, open repairs ${st.openRepairs}, new admissions today ${st.todayAdmissions}, waitlist ${st.waitlistCount}, this month collected ₹${st.monthFees}, expenses ₹${st.monthExpenses}, net ₹${st.monthNet}.`,
+    `Live hall data (only source of truth, never invent numbers): Hall capacity ${st.totalSeats} seats (AC ${s.settings.acSeats}, Non-AC ${s.settings.nonAcSeats}), active students ${st.occupied}/${st.totalSeats} (AC ${st.acOccupied}/${st.acTotal}, Non-AC ${st.naOccupied}/${st.naTotal}), empty seats ${st.empty}, male students ${st.maleCount}, female students ${st.femaleCount}, gender not set ${st.genderUnknownCount}, fees collected today ₹${st.todayFees.total} from ${st.todayFees.count} payments, fees pending ${st.pendingFeeCount} students (₹${st.pendingFeeAmount}), attendance today morning ${st.todayAttendance.morning} afternoon ${st.todayAttendance.afternoon} evening ${st.todayAttendance.evening}, open repairs ${st.openRepairs}, new admissions today ${st.todayAdmissions}, waitlist ${st.waitlistCount}, this month collected ₹${st.monthFees}, expenses ₹${st.monthExpenses}, net ₹${st.monthNet}.`,
     `You cannot execute actions yourself in this chat path; admissions, fees, attendance, repairs and notices are handled by the app when the user states them plainly. Never claim you changed records. If data is missing or zero, say so honestly.`,
     memories ? `Learned memories:\n${memories}` : '',
   ].filter(Boolean).join('\n');

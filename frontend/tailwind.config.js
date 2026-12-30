@@ -19,6 +19,7 @@ export default {
         cream: '#faf6ee',
         paper: '#fffdf8',
         ink: '#14231d',
+        world: { ink: '#100e2e', indigo: '#1e1b4b', violet: '#7c3aed', sapphire: '#2563eb', rose: '#e11d63', coral: '#f0643c', teal: '#0d9488' },
         brand: {
           50: '#eef6f1', 100: '#d9ece1', 500: '#0e7a5f',
           600: '#0e5540', 700: '#0b3d2e', 800: '#07281d', 900: '#06231a',
@@ -29,8 +30,8 @@ export default {
         sans: ['Inter', '-apple-system', 'BlinkMacSystemFont', '"Segoe UI"', 'Roboto', 'sans-serif'],
       },
       boxShadow: {
-        soft: '0 1px 2px rgba(11,61,46,.05), 0 12px 32px -18px rgba(11,61,46,.35)',
-        lift: '0 2px 4px rgba(11,61,46,.06), 0 24px 48px -22px rgba(11,61,46,.45)',
+        soft: '0 1px 2px rgba(10,8,40,.16), 0 16px 36px -18px rgba(10,8,40,.55)',
+        lift: '0 2px 4px rgba(10,8,40,.18), 0 28px 52px -22px rgba(10,8,40,.65)',
         glow: '0 0 0 4px rgba(245,158,11,.25), 0 16px 32px -14px rgba(217,119,6,.7)',
         orb: '0 14px 28px -10px rgba(11,61,46,.7), inset 0 2px 0 rgba(255,255,255,.45), inset 0 -3px 0 rgba(0,0,0,.18)',
       },

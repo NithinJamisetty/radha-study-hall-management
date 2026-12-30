@@ -9,8 +9,9 @@ import {
   Sun, Sunrise, Sunset, Trash2, TrendingUp, TriangleAlert, Upload, Users, Wallet, Wrench, X,
 } from 'lucide-react';
 import {
-  HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, deriveStats,
-  findSeat, getState, logActivity, subscribe, todayStr, uid, update,
+  Gender, HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, changeCapacity,
+  deriveStats, findSeat, getState, logActivity, normalizeState, planCapacityChange, resetAllData,
+  resetSeating, subscribe, todayStr, uid, update,
 } from './store.ts';
 import { chat } from './bot.ts';
 import { completeSetup, getAuthStatus, getSetupInfo, login, logout } from './auth.ts';
@@ -44,6 +45,21 @@ const NAV: { id: Tab; label: string; icon: any }[] = [
   { id: 'settings', label: 'Settings', icon: SettingsIcon },
 ];
 
+/** Per-page accent hues for the multi-colour world (nav, heroes, glows). */
+const TAB_ACCENT: Record<Tab, { grad: string; soft: string }> = {
+  home: { grad: 'linear-gradient(140deg,#14a37c,#0b3d2e)', soft: '#34d399' },
+  seating: { grad: 'linear-gradient(140deg,#3b82f6,#1e3a8a)', soft: '#60a5fa' },
+  students: { grad: 'linear-gradient(140deg,#8b5cf6,#4c1d95)', soft: '#a78bfa' },
+  fees: { grad: 'linear-gradient(140deg,#f59e0b,#92400e)', soft: '#fbbf24' },
+  attendance: { grad: 'linear-gradient(140deg,#14b8a6,#134e4a)', soft: '#2dd4bf' },
+  chat: { grad: 'linear-gradient(140deg,#f43f5e,#831843)', soft: '#fb7185' },
+  reports: { grad: 'linear-gradient(140deg,#6366f1,#312e81)', soft: '#818cf8' },
+  repairs: { grad: 'linear-gradient(140deg,#fb7c4c,#9a3412)', soft: '#fb923c' },
+  ops: { grad: 'linear-gradient(140deg,#a855f7,#581c87)', soft: '#c084fc' },
+  studio: { grad: 'linear-gradient(140deg,#ec4899,#701a3d)', soft: '#f472b6' },
+  settings: { grad: 'linear-gradient(140deg,#64748b,#1e293b)', soft: '#94a3b8' },
+};
+
 let toastFn: (msg: string) => void = () => {};
 const toast = (m: string) => toastFn(m);
 async function copyText(t: string, msg = 'Copied') {
@@ -51,12 +67,19 @@ async function copyText(t: string, msg = 'Copied') {
   catch { toast('Copy failed'); }
 }
 const AVATAR_GRADS = [
-  'linear-gradient(140deg,#14a37c,#0b3d2e)', 'linear-gradient(140deg,#f59e0b,#b45309)',
-  'linear-gradient(140deg,#0ea5a4,#0e5540)', 'linear-gradient(140deg,#e07856,#9a3412)',
-  'linear-gradient(140deg,#5b8c5a,#2f5233)', 'linear-gradient(140deg,#c99a2c,#7c5a10)',
+  'linear-gradient(140deg,#14a37c,#0b3d2e)', 'linear-gradient(140deg,#3b82f6,#1e3a8a)',
+  'linear-gradient(140deg,#8b5cf6,#4c1d95)', 'linear-gradient(140deg,#fb7185,#9f1239)',
+  'linear-gradient(140deg,#f59e0b,#92400e)', 'linear-gradient(140deg,#14b8a6,#134e4a)',
+  'linear-gradient(140deg,#fb7c4c,#9a3412)', 'linear-gradient(140deg,#6366f1,#312e81)',
 ];
 const avatarGrad = (name: string) =>
   AVATAR_GRADS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_GRADS.length];
+
+/* gender colour-coding: male = blue/indigo, female = rose/pink */
+const MALE_GRAD = 'linear-gradient(150deg,#5b8def,#3730a3)';
+const FEMALE_GRAD = 'linear-gradient(150deg,#fb7185,#be185d)';
+const genderGrad = (g?: Gender) => (g === 'MALE' ? MALE_GRAD : g === 'FEMALE' ? FEMALE_GRAD : undefined);
+const firstName = (n: string) => n.trim().split(/\s+/)[0] || n;
 
 /* animated count-up */
 function useCountUp(value: number, ms = 750): number {
@@ -82,7 +105,7 @@ function LogoMark({ size = 44, orb = false }: { size?: number; orb?: boolean }) 
   return (
     <div className={`icon-badge ${orb ? 'floaty' : ''}`} style={{
       width: size, height: size, borderRadius: size * 0.34,
-      background: 'linear-gradient(145deg,#fbbf24,#d97706 55%,#0e7a5f 130%)',
+      background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)',
     }}>
       <BookOpen style={{ width: size * 0.52, height: size * 0.52 }} strokeWidth={2.2} />
     </div>
@@ -120,7 +143,7 @@ function Donut({ pct, label, size = 118, dark = false }: { pct: number; label: s
           strokeDasharray={`${(pct / 100) * c} ${c}`} style={{ transition: 'stroke-dasharray .9s cubic-bezier(.16,1,.3,1)' }} />
         <defs>
           <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
-            <stop offset="0%" stopColor="#14a37c" /><stop offset="60%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#d97706" />
+            <stop offset="0%" stopColor="#2563eb" /><stop offset="38%" stopColor="#7c3aed" /><stop offset="72%" stopColor="#e11d63" /><stop offset="100%" stopColor="#f59e0b" />
           </linearGradient>
         </defs>
       </svg>
@@ -143,9 +166,10 @@ function Bars({ data, money = true }: { data: { label: string; value: number }[]
           <div className="w-full max-w-[44px] rounded-t-[10px] bar-grow"
             style={{
               height: `${Math.max(5, (d.value / max) * 74)}px`, animationDelay: `${i * 70}ms`,
-              background: i === data.length - 1
-                ? 'linear-gradient(180deg,#fbbf24,#d97706)'
-                : 'linear-gradient(180deg,#14a37c,#0b3d2e)',
+              background: ['linear-gradient(180deg,#14a37c,#0b3d2e)', 'linear-gradient(180deg,#3b82f6,#1e3a8a)',
+                'linear-gradient(180deg,#8b5cf6,#4c1d95)', 'linear-gradient(180deg,#fb7185,#9f1239)',
+                'linear-gradient(180deg,#14b8a6,#134e4a)', 'linear-gradient(180deg,#6366f1,#312e81)',
+                'linear-gradient(180deg,#fbbf24,#d97706)'][i % 7],
               boxShadow: 'inset 0 2px 0 rgba(255,255,255,.45), 0 10px 16px -10px rgba(11,61,46,.6)',
             }} />
           <span className="text-[10px] font-semibold text-slate-500 truncate max-w-full">{d.label}</span>
@@ -206,9 +230,15 @@ function PageTitle({ eyebrow, title, sub, action }: {
   return (
     <div className="flex flex-wrap items-end justify-between gap-3 mb-5 rise">
       <div className="min-w-0">
-        {eyebrow && <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold-400 mb-1">{eyebrow}</div>}
+        {eyebrow && (
+          <div className="flex items-center gap-2 text-[11px] font-extrabold uppercase tracking-[0.2em] text-cream/80 mb-1">
+            <span className="w-2 h-2 rounded-full shrink-0" style={{ background: 'var(--accent)', boxShadow: '0 0 10px var(--accent-soft)' }} />
+            {eyebrow}
+          </div>
+        )}
         <h2 className="font-display text-[32px] sm:text-[38px] leading-none font-bold text-cream">{title}</h2>
-        {sub && <p className="text-sm text-emerald-50/75 mt-1.5">{sub}</p>}
+        <div className="page-title-bar" aria-hidden />
+        {sub && <p className="text-sm text-cream/75 mt-2">{sub}</p>}
       </div>
       {action}
     </div>
@@ -218,7 +248,7 @@ function CardHead({ icon: Icon, title, sub, right }: { icon: any; title: string;
   return (
     <div className="flex items-start justify-between gap-3 mb-4">
       <div className="flex items-center gap-3 min-w-0">
-        <div className="icon-badge w-10 h-10" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+        <div className="icon-badge w-10 h-10" style={{ background: 'var(--accent-grad)' }}>
           <Icon className="w-5 h-5" />
         </div>
         <div className="min-w-0">
@@ -265,9 +295,11 @@ function MiniHall({ className = '' }: { className?: string }) {
         {tiles.map((t, i) => (
           <div key={i} className="aspect-[4/3] rounded-[5px]"
             style={{
-              background: t === 1 ? 'linear-gradient(145deg,#1db98a,#0b5c46)'
+              background: t === 1
+                ? ['linear-gradient(145deg,#1db98a,#0b5c46)', 'linear-gradient(145deg,#3b82f6,#1e3a8a)',
+                   'linear-gradient(145deg,#8b5cf6,#4c1d95)', 'linear-gradient(145deg,#fb7185,#9f1239)'][i % 4]
                 : t === 2 ? 'linear-gradient(145deg,#fbbf24,#d97706)'
-                : 'linear-gradient(145deg,rgba(255,255,255,.92),rgba(231,244,238,.75))',
+                : 'linear-gradient(145deg,rgba(255,255,255,.92),rgba(237,233,255,.8))',
               boxShadow: '0 3px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6)',
               transform: `translateZ(${t === 0 ? 0 : 7}px)`,
             }} />
@@ -276,9 +308,52 @@ function MiniHall({ className = '' }: { className?: string }) {
     </div>
   );
 }
+/**
+ * Layered 3D-world backdrop: soft clouds, floating books, a warm lamp and
+ * isometric desks drifting at different depths (transform/opacity only).
+ * Decorative; reduced-motion is handled globally in index.css.
+ */
+function WorldScene({ fixed = false }: { fixed?: boolean }) {
+  const book = (x: string, y: string, w: number, grad: string, cls: string, rot: number, delay: string) => (
+    <div key={`${x}-${y}`} className={cls} style={{ left: x, top: y, animationDelay: delay }} aria-hidden>
+      <div className="iso-desk" style={{ width: w, height: w * 1.32, background: grad, transform: `rotateX(48deg) rotateZ(${rot}deg)` }}>
+        <div className="mx-auto mt-[16%] h-[7%] w-[62%] rounded-full bg-white/70" />
+        <div className="mx-auto mt-[10%] h-[7%] w-[46%] rounded-full bg-white/45" />
+      </div>
+    </div>
+  );
+  return (
+    <div className={fixed ? 'world-scene' : 'absolute inset-0 overflow-hidden pointer-events-none'} aria-hidden>
+      <div className="scene-cloud scene-float-c" style={{ width: 340, height: 120, left: '-6%', top: '6%', background: 'radial-gradient(closest-side, rgba(96,165,250,.55), transparent)' }} />
+      <div className="scene-cloud scene-float-c" style={{ width: 300, height: 110, right: '-4%', top: '16%', background: 'radial-gradient(closest-side, rgba(244,114,182,.45), transparent)', animationDelay: '-6s' }} />
+      <div className="scene-cloud scene-float-c hidden sm:block" style={{ width: 380, height: 130, left: '38%', bottom: '-4%', background: 'radial-gradient(closest-side, rgba(167,139,250,.45), transparent)', animationDelay: '-11s' }} />
+      {book('4%', '18%', 44, 'linear-gradient(150deg,#3b82f6,#1e3a8a)', 'scene-float-a hidden md:block', -38, '0s')}
+      {book('90%', '30%', 38, 'linear-gradient(150deg,#fb7185,#9f1239)', 'scene-float-b hidden md:block', -30, '-4s')}
+      {book('84%', '74%', 52, 'linear-gradient(150deg,#8b5cf6,#4c1d95)', 'scene-float-a hidden lg:block', -42, '-7s')}
+      {book('7%', '78%', 34, 'linear-gradient(150deg,#14b8a6,#134e4a)', 'scene-float-b hidden lg:block', -34, '-2s')}
+      {/* warm lamp, far layer */}
+      <div className="scene-float-b hidden sm:block" style={{ right: '12%', top: '4%', animationDelay: '-3s' }} aria-hidden>
+        <svg width="54" height="86" viewBox="0 0 54 86">
+          <circle cx="27" cy="42" r="24" fill="#f59e0b" opacity=".18" />
+          <path d="M27 0 v20" stroke="rgba(255,255,255,.5)" strokeWidth="2.4" strokeLinecap="round" />
+          <path d="M10 38 L27 18 L44 38 Z" fill="#1e1b4b" stroke="rgba(255,255,255,.25)" />
+          <circle cx="27" cy="42" r="6.5" fill="#fbbf24" />
+        </svg>
+      </div>
+      {/* isometric desk, near layer */}
+      <div className="scene-float-a hidden xl:block" style={{ left: '46%', bottom: '3%', animationDelay: '-5s' }} aria-hidden>
+        <div className="iso-desk" style={{ width: 92, height: 58, background: 'linear-gradient(150deg,#f59e0b,#92400e)' }}>
+          <div className="mx-auto mt-[18%] h-[16%] w-[54%] rounded-md bg-white/85" />
+        </div>
+      </div>
+    </div>
+  );
+}
+
 function Splash({ hallName }: { hallName: string }) {
   return (
     <div className="min-h-dvh hero-grad hero-anim text-white relative overflow-hidden flex flex-col items-center justify-center px-6 py-12 text-center">
+      <WorldScene />
       <div className="orb orb-drift w-72 h-72 -top-24 -right-20 bg-gold-400/30" />
       <div className="orb w-80 h-80 -bottom-32 -left-24 bg-emerald-400/25" />
       <div className="relative rise flex flex-col items-center">
@@ -348,6 +423,7 @@ function Unlock({ status, hallName, onUnlocked }: {
     <div className="min-h-dvh lg:grid lg:grid-cols-[1.08fr_1fr]">
       {/* brand / 3D hall panel */}
       <section className="hero-grad hero-anim text-white relative overflow-hidden px-6 pt-10 pb-8 lg:p-14 flex flex-col justify-center">
+        <WorldScene />
         <div className="orb w-80 h-80 -top-28 -right-24 bg-gold-400/30 floaty-slow" />
         <div className="orb w-64 h-64 bottom-[-90px] left-[-70px] bg-emerald-400/25" />
         <div className="relative max-w-xl mx-auto w-full lg:mx-0">
@@ -370,7 +446,7 @@ function Unlock({ status, hallName, onUnlocked }: {
           <MiniHall className="w-[min(420px,100%)] mt-6 lg:mt-9 rise" />
           <div className="flex flex-wrap gap-2 mt-7 rise" style={{ animationDelay: '240ms' }}>
             {[
-              { icon: Armchair, t: '100 seats · AC + Non-AC' },
+              { icon: Armchair, t: 'AC + Non-AC seating, live on every device' },
               { icon: CalendarClock, t: 'Daily report at 9 PM' },
               { icon: MessageCircle, t: 'deepuu assistant' },
             ].map((c) => (
@@ -491,7 +567,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* hero band */}
-      <div className="hero-grad hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
+      <div className="hero-grad hero-emerald hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
         <div className="orb orb-drift w-56 h-56 -right-10 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-44 h-44 right-40 -bottom-24 bg-emerald-300/25" />
         <div className="relative flex flex-wrap items-center gap-6 justify-between">
@@ -535,7 +611,27 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
                   </div>
                 </div>
               ))}
-              <div className="text-xs text-emerald-100/85 pt-0.5">{st.occupied} of {st.totalSeats} seats filled</div>
+              {[
+                { t: 'Male', a: st.maleCount, grad: MALE_GRAD },
+                { t: 'Female', a: st.femaleCount, grad: FEMALE_GRAD },
+              ].map((r) => (
+                <div key={r.t}>
+                  <div className="flex items-center justify-between gap-3 text-xs font-semibold">
+                    <span className="flex items-center gap-1.5 text-emerald-50">
+                      <span className="w-2.5 h-2.5 rounded-[4px] shadow-sm" style={{ background: r.grad }} />{r.t}
+                    </span>
+                    <span>{r.a}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/15 overflow-hidden mt-1.5">
+                    <div className="h-full rounded-full transition-all duration-700"
+                      style={{ width: `${st.totalStudents ? (r.a / st.totalStudents) * 100 : 0}%`, background: r.grad }} />
+                  </div>
+                </div>
+              ))}
+              <div className="text-xs text-emerald-100/85 pt-0.5">
+                {st.occupied} of {st.totalSeats} seats filled
+                {st.genderUnknownCount > 0 && ` · gender not set for ${st.genderUnknownCount}`}
+              </div>
             </div>
           </div>
         </div>
@@ -548,9 +644,9 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
         <Stat label="Collected today" value={st.todayFees.total} format={inr} icon={IndianRupee} delay={70}
           grad="linear-gradient(140deg,#fbbf24,#d97706)" sub={`${st.todayFees.count} payment${st.todayFees.count === 1 ? '' : 's'} today`} />
         <Stat label="Fees pending" value={st.pendingFeeAmount} format={inr} icon={Clock} delay={140}
-          grad="linear-gradient(140deg,#e07856,#9a3412)" sub={`${st.pendingFeeCount} student${st.pendingFeeCount === 1 ? '' : 's'} still to pay`} />
+          grad="linear-gradient(140deg,#fb7c4c,#9a3412)" sub={`${st.pendingFeeCount} student${st.pendingFeeCount === 1 ? '' : 's'} still to pay`} />
         <Stat label="This month net" value={st.monthNet} format={inr} icon={TrendingUp} delay={210}
-          grad={st.monthNet >= 0 ? 'linear-gradient(140deg,#0ea5a4,#0e5540)' : 'linear-gradient(140deg,#e11d48,#881337)'}
+          grad={st.monthNet >= 0 ? 'linear-gradient(140deg,#6366f1,#312e81)' : 'linear-gradient(140deg,#e11d48,#881337)'}
           sub={`Collected ${inr(st.monthFees)} · Expenses ${inr(st.monthExpenses)}`} />
       </div>
 
@@ -647,13 +743,14 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
   const [slot, setSlot] = useState<1 | 2>(live.student && !live.student2 ? 2 : 1);
   const cur = slot === 1 ? live.student : live.student2;
   const [name, setName] = useState(cur?.name || '');
+  const [gender, setGender] = useState<'' | Gender>(cur?.gender || '');
   const [phone, setPhone] = useState(cur?.phone || '');
   const [fee, setFee] = useState(String(cur?.feeAmount ?? (live.zone === 'AC' ? s.settings.defaultFeeAC : s.settings.defaultFeeNonAC)));
   const [shift, setShift] = useState<string>(cur?.shift || 'full');
   const [paid, setPaid] = useState(cur?.feeStatus === 'PAID');
   useEffect(() => {
     const c = slot === 1 ? live.student : live.student2;
-    setName(c?.name || ''); setPhone(c?.phone || '');
+    setName(c?.name || ''); setGender(c?.gender || ''); setPhone(c?.phone || '');
     setFee(String(c?.feeAmount ?? (live.zone === 'AC' ? s.settings.defaultFeeAC : s.settings.defaultFeeNonAC)));
     setShift(c?.shift || 'full'); setPaid(c?.feeStatus === 'PAID');
     // eslint-disable-next-line react-hooks/exhaustive-deps
@@ -661,11 +758,12 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
   function save() {
     if (!name.trim()) { toast('Enter the student name'); return; }
     const rec: Student = {
-      name: name.trim(), phone: phone || undefined, feeAmount: Number(fee) || 0,
+      name: name.trim(), gender: gender || undefined, phone: phone || undefined, feeAmount: Number(fee) || 0,
       feeStatus: paid ? 'PAID' : 'PENDING',
       joinedDate: cur?.joinedDate || todayStr(),
       expiryDate: cur?.expiryDate || addDays(todayStr(), 30),
       shift: shift as Student['shift'],
+      notes: cur?.notes,
     };
     update((d) => {
       const t = findSeat(d, live.code)!;
@@ -686,7 +784,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
   const upi = cur ? upiLink(s, cur.feeAmount, `Radha Study Hall ${live.code}`) : '';
   return (
     <Sheet drawer title={`${live.code} · ${live.zone === 'AC' ? 'AC Hall' : 'Non-AC Hall'}`}
-      sub={cur ? `${cur.name} · joined ${cur.joinedDate} · valid until ${cur.expiryDate}` : 'This slot is empty — add a student below.'}
+      sub={cur ? `${cur.name}${cur.gender ? ` · ${cur.gender === 'MALE' ? 'Male' : 'Female'}` : ''} · joined ${cur.joinedDate} · valid until ${cur.expiryDate}` : 'This slot is empty — add a student below.'}
       onClose={onClose}>
       <div className="space-y-5">
         <div>
@@ -703,6 +801,20 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
         <div>
           <label className="label" htmlFor="seat-name">Student name</label>
           <input id="seat-name" className="input" placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
+        <div>
+          <label className="label">Gender <span className="normal-case font-medium text-slate-500">(seat colour: blue = male, pink = female)</span></label>
+          <div className="seg w-full" role="group" aria-label="Gender">
+            <button type="button" className={`flex-1 justify-center ${gender === '' ? 'on' : ''}`} onClick={() => setGender('')}>
+              Not set
+            </button>
+            <button type="button" className={`flex-1 justify-center ${gender === 'MALE' ? 'on' : ''}`} onClick={() => setGender('MALE')}>
+              <span className="w-3 h-3 rounded-[4px] shadow-sm" style={{ background: MALE_GRAD }} /> Male
+            </button>
+            <button type="button" className={`flex-1 justify-center ${gender === 'FEMALE' ? 'on' : ''}`} onClick={() => setGender('FEMALE')}>
+              <span className="w-3 h-3 rounded-[4px] shadow-sm" style={{ background: FEMALE_GRAD }} /> Female
+            </button>
+          </div>
         </div>
         <div className="grid grid-cols-2 gap-3">
           <div>
@@ -760,7 +872,8 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
 }
 
 function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
-  const sig = `${seat.student?.name || ''}|${seat.student?.feeStatus || ''}|${seat.student2?.name || ''}`;
+  const occupants = [seat.student, seat.student2].filter(Boolean) as Student[];
+  const sig = occupants.map((o) => `${o.name}|${o.gender || ''}|${o.feeStatus}`).join(';');
   const prevSig = useRef(sig);
   const [changed, setChanged] = useState(false);
   useEffect(() => {
@@ -771,35 +884,65 @@ function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
       return () => clearTimeout(t);
     }
   }, [sig]);
-  const pending = [seat.student, seat.student2].some((y) => y?.feeStatus === 'PENDING');
+  const pending = occupants.some((y) => y.feeStatus === 'PENDING');
+  const genders = occupants.map((o) => o.gender).filter(Boolean) as Gender[];
+  const mixed = genders.includes('MALE') && genders.includes('FEMALE');
   const bg = !seat.student
     ? 'linear-gradient(150deg,#ffffff,#e9f2ec)'
-    : pending
-      ? 'linear-gradient(150deg,#fbbf24,#d97706)'
-      : 'linear-gradient(150deg,#17b287,#0b4a38)';
+    : mixed
+      ? 'linear-gradient(135deg,#5b8def 0%,#3730a3 49%,#fb7185 51%,#be185d 100%)'
+      : genderGrad(genders[0]) || (pending
+        ? 'linear-gradient(150deg,#fbbf24,#d97706)'
+        : 'linear-gradient(150deg,#17b287,#0b4a38)');
+  const describe = (o: Student) =>
+    `${o.name}${o.gender ? ` (${o.gender === 'MALE' ? 'male' : 'female'})` : ''}, fee ${o.feeStatus.toLowerCase()}`;
+  const title = occupants.length
+    ? `${seat.code} — ${occupants.map(describe).join(' + ')}`
+    : `${seat.code} — empty`;
   return (
-    <button onClick={() => onEdit(seat)} aria-label={`${seat.code}${seat.student ? `, ${seat.student.name}` : ', empty'}`}
-      className={`seat-3d text-left min-h-[44px] sm:min-h-[58px] p-[3px] sm:p-1.5 overflow-hidden ${changed ? 'seat-changed' : ''}`}
+    <button onClick={() => onEdit(seat)} title={title} aria-label={title}
+      className={`seat-3d text-left min-h-[52px] sm:min-h-[66px] p-[3px] sm:p-1.5 overflow-hidden ${changed ? 'seat-changed' : ''}`}
       style={{ background: bg, color: seat.student ? '#fff' : 'var(--pine)' }}>
-      <span className="block text-[8px] min-[420px]:text-[9.5px] sm:text-[10px] font-extrabold tracking-tight leading-none">{seat.code}</span>
-      <span className="hidden min-[420px]:block text-[9px] sm:text-[10.5px] leading-tight truncate font-semibold mt-1">
-        {seat.student ? seat.student.name.split(' ')[0] : 'Empty'}
+      <span className="flex items-start justify-between gap-0.5">
+        <span className="block text-[8px] min-[420px]:text-[9.5px] sm:text-[10px] font-extrabold tracking-tight leading-none"
+          style={seat.student ? { textShadow: '0 1px 2px rgba(0,0,0,.35)' } : undefined}>{seat.code}</span>
+        {occupants.length > 0 && (
+          <span className="flex flex-col gap-[2px] shrink-0" aria-hidden>
+            {occupants.map((o, i) => (
+              <span key={i} title={o.feeStatus === 'PAID' ? 'Fee paid' : 'Fee pending'}
+                className="block w-[7px] h-[7px] sm:w-2 sm:h-2 rounded-full"
+                style={o.feeStatus === 'PAID'
+                  ? { background: '#22c55e', boxShadow: '0 0 0 1.5px rgba(255,255,255,.95), 0 1px 3px rgba(0,0,0,.4)' }
+                  : { background: '#fbbf24', boxShadow: '0 0 0 1.5px #fff, 0 0 0 3px rgba(217,119,6,.9), 0 1px 3px rgba(0,0,0,.4)' }} />
+            ))}
+          </span>
+        )}
       </span>
-      {seat.student2 && (
-        <span className="hidden min-[420px]:block text-[8.5px] sm:text-[9.5px] truncate opacity-90 leading-tight">
-          + {seat.student2.name.split(' ')[0]}
-        </span>
+      {seat.student ? (
+        <>
+          <span className="block text-[8.5px] min-[420px]:text-[9.5px] sm:text-[11px] leading-tight truncate font-bold mt-1"
+            style={{ textShadow: '0 1px 2px rgba(0,0,0,.35)' }}>
+            <span className="sm:hidden">{firstName(seat.student.name)}</span>
+            <span className="hidden sm:inline">{seat.student.name}</span>
+          </span>
+          {seat.student2 && (
+            <span className="block text-[8px] min-[420px]:text-[9px] sm:text-[10px] truncate font-semibold leading-tight opacity-95"
+              style={{ textShadow: '0 1px 2px rgba(0,0,0,.35)' }}>
+              <span className="sm:hidden">+ {firstName(seat.student2.name)}</span>
+              <span className="hidden sm:inline">+ {seat.student2.name}</span>
+            </span>
+          )}
+        </>
+      ) : (
+        <span className="block text-[8.5px] min-[420px]:text-[9.5px] sm:text-[10.5px] leading-tight truncate font-semibold mt-1 opacity-70">Empty</span>
       )}
-      <span className="min-[420px]:hidden block mt-1.5">
-        <span className={`block w-1.5 h-1.5 rounded-full ${seat.student ? 'bg-white/90' : 'bg-pine-300'}`} />
-      </span>
     </button>
   );
 }
 
 function Seating({ s }: { s: HallState }) {
   const [zone, setZone] = useState<'ALL' | 'AC' | 'NON_AC'>('ALL');
-  const [filter, setFilter] = useState<'all' | 'empty' | 'occupied' | 'pending'>('all');
+  const [filter, setFilter] = useState<'all' | 'empty' | 'occupied' | 'pending' | 'male' | 'female'>('all');
   const [q, setQ] = useState('');
   const [flat, setFlat] = useState(false);
   const [edit, setEdit] = useState<Seat | null>(null);
@@ -809,7 +952,9 @@ function Seating({ s }: { s: HallState }) {
     (zone === 'ALL' || x.zone === zone) &&
     (filter === 'all' || (filter === 'empty' && !x.student) ||
       (filter === 'occupied' && x.student) ||
-      (filter === 'pending' && [x.student, x.student2].some((y) => y?.feeStatus === 'PENDING'))) &&
+      (filter === 'pending' && [x.student, x.student2].some((y) => y?.feeStatus === 'PENDING')) ||
+      (filter === 'male' && [x.student, x.student2].some((y) => y?.gender === 'MALE')) ||
+      (filter === 'female' && [x.student, x.student2].some((y) => y?.gender === 'FEMALE'))) &&
     (!q || x.code.toLowerCase().includes(q.toLowerCase()) ||
       [x.student, x.student2].some((y) => y?.name.toLowerCase().includes(q.toLowerCase()))));
   const fileRef = useRef<HTMLInputElement>(null);
@@ -827,14 +972,14 @@ function Seating({ s }: { s: HallState }) {
   return (
     <div>
       <PageTitle eyebrow="The hall, in 3D" title="Seating"
-        sub={`AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal} · ${st.empty} seats empty`}
+        sub={`AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal} · ${st.empty} seats empty · Male ${st.maleCount} · Female ${st.femaleCount}`}
         action={(
           <div className="seg seg-dark" role="group" aria-label="Hall view">
             <button className={!flat ? 'on' : ''} onClick={() => setFlat(false)}><Box className="w-4 h-4" /> 3D</button>
             <button className={flat ? 'on' : ''} onClick={() => setFlat(true)}><LayoutGrid className="w-4 h-4" /> Flat</button>
           </div>
         )} />
-      <div className="flex flex-col md:flex-row md:items-center gap-3 mb-4">
+      <div className="flex flex-col md:flex-row md:flex-wrap md:items-center gap-3 mb-4">
         <div className="seg seg-dark shrink-0">
           {(['ALL', 'AC', 'NON_AC'] as const).map((z) => (
             <button key={z} className={zone === z ? 'on' : ''} onClick={() => setZone(z)}>
@@ -842,14 +987,27 @@ function Seating({ s }: { s: HallState }) {
             </button>
           ))}
         </div>
-        <div className="seg seg-dark shrink-0">
-          {(['all', 'empty', 'occupied', 'pending'] as const).map((f) => (
-            <button key={f} className={`capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f}</button>
+        <div className="seg seg-dark shrink-0 max-w-full">
+          {(['all', 'empty', 'occupied', 'pending', 'male', 'female'] as const).map((f) => (
+            <button key={f} className={`capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>
+              {(f === 'male' || f === 'female') && (
+                <span className="w-2.5 h-2.5 rounded-[4px] shadow-sm" style={{ background: f === 'male' ? MALE_GRAD : FEMALE_GRAD }} />
+              )}
+              {f}
+            </button>
           ))}
         </div>
         <div className="flex-1 md:max-w-xs md:ml-auto">
           <SearchBox value={q} onChange={setQ} placeholder="Search seat code or student…" />
         </div>
+      </div>
+      <div className="flex flex-wrap items-center gap-x-4 gap-y-1.5 text-[11.5px] font-semibold text-cream/90 mb-3 px-1" aria-label="Seat colour legend">
+        <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: MALE_GRAD }} /> Male · {st.maleCount}</span>
+        <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: FEMALE_GRAD }} /> Female · {st.femaleCount}</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#22c55e', boxShadow: '0 0 0 1.5px #fff, 0 0 0 2.5px rgba(11,61,46,.25)' }} /> Paid</span>
+        <span className="flex items-center gap-1.5"><span className="w-2.5 h-2.5 rounded-full" style={{ background: '#fbbf24', boxShadow: '0 0 0 1.5px #fff, 0 0 0 3px rgba(217,119,6,.9)' }} /> Pending</span>
+        <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] border border-pine-800/20 bg-gradient-to-br from-white to-pine-100 shadow-sm" /> Empty</span>
+        <span className="text-cream/65 font-medium">+ shared seat · name under every seat code · tap a seat to edit</span>
       </div>
       {seats.length === 0 && (
         <div className="card mb-4">
@@ -869,7 +1027,7 @@ function Seating({ s }: { s: HallState }) {
             <div className="flex items-center justify-between gap-3 mb-3 px-1">
               <div className="flex items-center gap-3">
                 <div className="icon-badge w-10 h-10"
-                  style={{ background: z === 'AC' ? 'linear-gradient(140deg,#38b6c9,#0e5540)' : 'linear-gradient(140deg,#fbbf24,#b45309)' }}>
+                  style={{ background: z === 'AC' ? 'linear-gradient(140deg,#38bdf8,#1e3a8a)' : 'linear-gradient(140deg,#fbbf24,#b45309)' }}>
                   {z === 'AC' ? <Snowflake className="w-5 h-5" /> : <CloudSun className="w-5 h-5" />}
                 </div>
                 <div>
@@ -895,11 +1053,8 @@ function Seating({ s }: { s: HallState }) {
                 ))}
               </div>
             </div>
-            <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11.5px] font-medium text-slate-600 px-1 pt-1">
-              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] border border-pine-800/20 bg-gradient-to-br from-white to-pine-100 shadow-sm" /> Empty</span>
-              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: 'linear-gradient(150deg,#17b287,#0b4a38)' }} /> Paid</span>
-              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: 'linear-gradient(150deg,#fbbf24,#d97706)' }} /> Fee pending</span>
-              <span>+ Shared seat · tap any seat to edit</span>
+            <div className="text-[11.5px] font-medium text-slate-500 px-1 pt-1">
+              Blue = male, pink = female, green dot = fee paid, amber ring = fee pending.
             </div>
           </div>
         );
@@ -915,7 +1070,7 @@ function Seating({ s }: { s: HallState }) {
           <div className="flex-1 min-w-0">
             <div className="font-display font-bold text-lg text-pine-900">Bulk update with Excel</div>
             <p className="text-[13px] text-slate-600 leading-relaxed">
-              Download the template, fill in the names, and drop the file here or upload it — the whole seating updates at once.
+              Download the template, fill in the names and Gender column (Male/Female), and drop the file here or upload it — the whole seating updates at once, with blue seats for male and pink for female.
               Leave a name empty to vacate that seat. You will see a preview before anything changes.
             </p>
           </div>
@@ -936,6 +1091,10 @@ function Seating({ s }: { s: HallState }) {
             if (f) await onExcelFile(f);
           }} />
         </div>
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5 mt-4 sm:mt-5 items-start">
+        <HallCapacityCard s={s} />
+        <ResetSeatingCard s={s} />
       </div>
       {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
       {edit && <SeatEditor seat={edit} onClose={() => setEdit(null)} />}
@@ -1014,6 +1173,135 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
   );
 }
 
+
+/* ---------------- hall capacity + reset ---------------- */
+function HallCapacityCard({ s }: { s: HallState }) {
+  const [ac, setAc] = useState(String(s.settings.acSeats));
+  const [nonAc, setNonAc] = useState(String(s.settings.nonAcSeats));
+  useEffect(() => { setAc(String(s.settings.acSeats)); setNonAc(String(s.settings.nonAcSeats)); },
+    [s.settings.acSeats, s.settings.nonAcSeats]);
+  const acN = Number(ac), nonAcN = Number(nonAc);
+  const valid = Number.isInteger(acN) && Number.isInteger(nonAcN) && acN >= 0 && nonAcN >= 0 && acN + nonAcN > 0;
+  const plan = valid ? planCapacityChange(s, acN, nonAcN) : null;
+  const unchanged = acN === s.settings.acSeats && nonAcN === s.settings.nonAcSeats;
+  function apply() {
+    if (!plan || !plan.ok || unchanged) return;
+    changeCapacity(acN, nonAcN);
+    toast(`Hall capacity updated — AC ${acN}, Non-AC ${nonAcN} (total ${acN + nonAcN})`);
+  }
+  return (
+    <div className="card p-5 sm:p-6 rise">
+      <CardHead icon={Armchair} title="Hall capacity"
+        sub={`Currently AC ${s.settings.acSeats} + Non-AC ${s.settings.nonAcSeats} = ${s.settings.acSeats + s.settings.nonAcSeats} chairs`} />
+      <div className="grid grid-cols-2 gap-3.5">
+        <div>
+          <label className="label" htmlFor="cap-ac">AC seats</label>
+          <input id="cap-ac" className="input" inputMode="numeric" placeholder="55" value={ac}
+            onChange={(e) => setAc(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+        </div>
+        <div>
+          <label className="label" htmlFor="cap-na">Non-AC seats</label>
+          <input id="cap-na" className="input" inputMode="numeric" placeholder="45" value={nonAc}
+            onChange={(e) => setNonAc(e.target.value.replace(/\D/g, '').slice(0, 3))} />
+        </div>
+      </div>
+      {plan && !unchanged && plan.ok && (
+        <p className="text-[13px] text-slate-600 leading-relaxed mt-3">
+          {plan.added.length > 0 && <>New seats <b>{plan.added[0]}–{plan.added[plan.added.length - 1]}</b> will be added. </>}
+          {plan.removed.length > 0 && <>Empty seats <b>{plan.removed.join(', ')}</b> will be removed. </>}
+          The layout, Excel template, reports and counts update everywhere, on all devices.
+        </p>
+      )}
+      {plan && plan.blocked.length > 0 && (
+        <div className="mt-3 rounded-2xl border border-rose-200 bg-rose-50/80 p-3.5 text-[13px] text-rose-800">
+          <b>Cannot reduce:</b> these seats are occupied — {plan.blocked.map((b) => `${b.code} (${b.names.join(', ')})`).join('; ')}.
+          Vacate or move them first. Only empty seats from the end can be removed.
+        </div>
+      )}
+      {!valid && <p className="text-[13px] text-rose-700 mt-3">Enter seat counts — the hall needs at least 1 seat.</p>}
+      <button className="btn-primary mt-4" disabled={!plan || !plan.ok || unchanged} onClick={apply}>
+        <Check className="w-4 h-4" /> Apply capacity
+      </button>
+    </div>
+  );
+}
+
+function ResetSeatingCard({ s }: { s: HallState }) {
+  const [open, setOpen] = useState(false);
+  const [mode, setMode] = useState<'seating' | 'full'>('seating');
+  const [typed, setTyped] = useState('');
+  const st = deriveStats(s);
+  const phrase = mode === 'seating' ? 'RESET' : 'RESET ALL';
+  function close() { setOpen(false); setTyped(''); setMode('seating'); }
+  function confirm() {
+    if (typed.trim().toUpperCase() !== phrase) return;
+    const removed = mode === 'seating' ? resetSeating() : resetAllData();
+    toast(mode === 'seating'
+      ? `Seating reset — ${removed} students removed, all seats empty`
+      : `Full data reset done — ${removed} students and all records cleared`);
+    close();
+  }
+  return (
+    <div className="card p-5 sm:p-6 rise !border-rose-200/70">
+      <div className="flex flex-wrap items-center gap-4">
+        <div className="icon-badge w-11 h-11 shrink-0" style={{ background: 'linear-gradient(140deg,#e11d48,#881337)' }}>
+          <TriangleAlert className="w-5 h-5" />
+        </div>
+        <div className="flex-1 min-w-[200px]">
+          <div className="font-display font-bold text-lg text-pine-950">Reset seating</div>
+          <p className="text-[13px] text-slate-600">
+            Vacate all {st.occupied} occupied seats ({st.totalStudents} students) in one go — or clear all data.
+            The reset syncs to every device.
+          </p>
+        </div>
+        <button className="btn-ghost !text-rose-700 !border-rose-300 hover:!bg-rose-50 !min-h-[48px] !px-5" onClick={() => setOpen(true)}>
+          <RotateCcw className="w-4 h-4" /> Reset…
+        </button>
+      </div>
+      {open && (
+        <Sheet title="Reset — are you sure?"
+          sub={`${st.totalStudents} students on ${st.occupied} occupied seats will be removed, on this and every synced device. This cannot be undone.`}
+          onClose={close}>
+          <div className="space-y-4">
+            <div className="rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
+              <div className="text-sm font-bold text-amber-900 mb-1">Take a backup first</div>
+              <p className="text-[13px] text-amber-800 mb-3">Download the current seating as Excel before resetting — you can re-upload it later to restore students.</p>
+              <button className="btn-ghost !min-h-[44px]" onClick={() => exportSeatsXlsx(s)}>
+                <Download className="w-4 h-4" /> Download Excel backup
+              </button>
+            </div>
+            <div className="grid sm:grid-cols-2 gap-3" role="radiogroup" aria-label="Reset type">
+              <button type="button" role="radio" aria-checked={mode === 'seating'} onClick={() => { setMode('seating'); setTyped(''); }}
+                className={`text-left rounded-2xl border p-4 transition ${mode === 'seating' ? 'border-rose-400 bg-rose-50/70 ring-2 ring-rose-200' : 'border-pine-800/10 bg-white/70 hover:border-pine-800/25'}`}>
+                <div className="font-bold text-pine-950 text-sm">Reset seating only</div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">Vacate all seats. Fees history, reports, settings and capacity are kept.</p>
+              </button>
+              <button type="button" role="radio" aria-checked={mode === 'full'} onClick={() => { setMode('full'); setTyped(''); }}
+                className={`text-left rounded-2xl border p-4 transition ${mode === 'full' ? 'border-rose-500 bg-rose-100/70 ring-2 ring-rose-300' : 'border-pine-800/10 bg-white/70 hover:border-pine-800/25'}`}>
+                <div className="font-bold text-rose-900 text-sm">Full data reset</div>
+                <p className="text-xs text-slate-600 mt-1 leading-relaxed">Clear everything: seating, fees, attendance, repairs, notices, waitlist, expenses, reports and chat. Settings and capacity are kept.</p>
+              </button>
+            </div>
+            <div>
+              <label className="label" htmlFor="reset-confirm">Type <b>{phrase}</b> to confirm</label>
+              <input id="reset-confirm" className="input" placeholder={phrase} autoComplete="off"
+                value={typed} onChange={(e) => setTyped(e.target.value)} />
+            </div>
+            <div className="flex gap-2.5 pt-1">
+              <button className="btn-ghost flex-1 !min-h-[50px]" onClick={close}>Cancel</button>
+              <button disabled={typed.trim().toUpperCase() !== phrase} onClick={confirm}
+                className="flex-1 !min-h-[50px] inline-flex items-center justify-center gap-2 rounded-full font-bold text-white transition disabled:opacity-40 disabled:cursor-not-allowed"
+                style={{ background: 'linear-gradient(140deg,#e11d48,#881337)', boxShadow: '0 14px 28px -14px rgba(136,19,55,.8)' }}>
+                <Trash2 className="w-4 h-4" /> {mode === 'seating' ? 'Reset seating' : 'Reset all data'}
+              </button>
+            </div>
+          </div>
+        </Sheet>
+      )}
+    </div>
+  );
+}
+
 /* ---------------- Students / Fees / Attendance ---------------- */
 function daysLeft(expiry: string): number {
   return Math.round((new Date(expiry + 'T00:00:00').getTime() - new Date(todayStr() + 'T00:00:00').getTime()) / 86400000);
@@ -1053,7 +1341,7 @@ function Students({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               <div key={r.seatCode + r.slot} className="card tilt rise p-5 overflow-hidden" style={{ animationDelay: `${Math.min(i, 9) * 55}ms` }}>
                 <div className="flex items-start justify-between gap-2">
                   <div className="flex items-center gap-3 min-w-0">
-                    <div className="avatar w-12 h-12 text-lg" style={{ background: avatarGrad(r.student.name) }}>
+                    <div className="avatar w-12 h-12 text-lg" style={{ background: genderGrad(r.student.gender) || avatarGrad(r.student.name) }}>
                       {r.student.name.charAt(0).toUpperCase()}
                     </div>
                     <div className="min-w-0">
@@ -1063,7 +1351,14 @@ function Students({ s, go }: { s: HallState; go: (t: Tab) => void }) {
                       </div>
                     </div>
                   </div>
-                  <span className={`pill ${r.student.feeStatus === 'PAID' ? 'pill-green' : 'pill-amber'}`}>{r.student.feeStatus}</span>
+                  <div className="flex flex-col items-end gap-1.5 shrink-0">
+                    <span className={`pill ${r.student.feeStatus === 'PAID' ? 'pill-green' : 'pill-amber'}`}>{r.student.feeStatus}</span>
+                    {r.student.gender && (
+                      <span className={`pill ${r.student.gender === 'MALE' ? 'pill-sky' : 'pill-rose'}`}>
+                        {r.student.gender === 'MALE' ? 'Male' : 'Female'}
+                      </span>
+                    )}
+                  </div>
                 </div>
                 <div className="mt-4">
                   <div className="flex justify-between text-[11.5px] font-semibold">
@@ -1132,7 +1427,7 @@ function Fees({ s }: { s: HallState }) {
         <Stat label="This month" value={st.monthFees} format={inr} icon={CalendarDays} delay={70}
           grad="linear-gradient(140deg,#fbbf24,#d97706)" sub="Total collected" />
         <Stat label="Pending" value={st.pendingFeeAmount} format={inr} icon={Clock} delay={140}
-          grad="linear-gradient(140deg,#e07856,#9a3412)" sub={`${st.pendingFeeCount} students to pay`} />
+          grad="linear-gradient(140deg,#fb7c4c,#9a3412)" sub={`${st.pendingFeeCount} students to pay`} />
         <Stat label="Month net" value={st.monthNet} format={inr} icon={TrendingUp} delay={210}
           grad="linear-gradient(140deg,#0ea5a4,#0e5540)" sub={`Expenses ${inr(st.monthExpenses)}`} />
       </div>
@@ -1259,12 +1554,49 @@ function Attendance({ s }: { s: HallState }) {
 }
 
 /* ---------------- deepuu chat ---------------- */
-/** deepuu — original illustrated avatar: warm gradient orb, blinking eyes, book. */
-function DeepuuAvatar({ size = 40, bob = false }: { size?: number; bob?: boolean }) {
+type DeepuuMood = 'idle' | 'thinking' | 'happy' | 'wave';
+const DEEPUU_TAP_LINES = ['Hehe!', 'Hi hi!', 'You found me!', 'Let us study!'];
+
+/**
+ * deepuu — original animated character: warm gradient orb, leaf sprout,
+ * open book. Idle float + blink + sparkles; thinking (eyes up, thought
+ * dots, tilt); happy bounce with heart/sparkle burst; wave; tap to jump.
+ * Pure CSS/SVG; reduced-motion is handled globally in index.css.
+ */
+function DeepuuAvatar({ size = 40, bob = false, mood = 'idle', interactive = false, subtle = false }: {
+  size?: number; bob?: boolean; mood?: DeepuuMood; interactive?: boolean; subtle?: boolean;
+}) {
   const gid = useMemo(() => `deepuu-${Math.random().toString(36).slice(2, 8)}`, []);
-  return (
-    <div className={`shrink-0 ${bob ? 'avatar-bob' : ''}`} style={{ width: size, height: size }} aria-hidden>
-      <svg viewBox="0 0 100 100" className="w-full h-full" style={{ filter: 'drop-shadow(0 8px 16px rgba(11,61,46,.35))' }}>
+  const [taps, setTaps] = useState(0);
+  const [reacting, setReacting] = useState(false);
+  const reactTimer = useRef<number | undefined>(undefined);
+  useEffect(() => () => window.clearTimeout(reactTimer.current), []);
+  const effectiveMood: DeepuuMood = reacting ? 'happy' : mood;
+  const wrapClass = reacting
+    ? 'avatar-jump'
+    : effectiveMood === 'thinking'
+      ? 'avatar-think'
+      : effectiveMood === 'happy'
+        ? 'avatar-happy'
+        : bob && !subtle
+          ? 'avatar-bob'
+          : '';
+  function tap() {
+    setTaps((n) => n + 1);
+    setReacting(true);
+    window.clearTimeout(reactTimer.current);
+    reactTimer.current = window.setTimeout(() => setReacting(false), 1100);
+  }
+  const heart = (x: number, y: number, scale: number, delay: string, fill: string) => (
+    <g key={`${x}-${y}`} transform={`translate(${x} ${y}) scale(${scale})`}>
+      <path className="heart-burst" style={{ animationDelay: delay }}
+        d="M0 3 C -6 -4 -14 1 -7 8 L0 14 L7 8 C 14 1 6 -4 0 3 Z" fill={fill} />
+    </g>
+  );
+  const art = (
+    <span className={`relative block ${wrapClass}`} style={{ width: size, height: size }}>
+      <svg viewBox="-12 -22 124 132" className="w-full h-full overflow-visible"
+        style={{ filter: 'drop-shadow(0 8px 16px rgba(11,61,46,.35))' }} aria-hidden>
         <defs>
           <radialGradient id={`${gid}-face`} cx="35%" cy="28%" r="85%">
             <stop offset="0%" stopColor="#ffe9c4" />
@@ -1277,33 +1609,104 @@ function DeepuuAvatar({ size = 40, bob = false }: { size?: number; bob?: boolean
             <stop offset="100%" stopColor="#0b3d2e" />
           </linearGradient>
         </defs>
+        {/* thought dots while thinking */}
+        {effectiveMood === 'thinking' && (
+          <g fill="#fdf3e0">
+            <circle className="thought-dot" cx="78" cy="-2" r="3.4" />
+            <circle className="thought-dot" style={{ animationDelay: '.25s' }} cx="88" cy="-10" r="4.6" />
+            <circle className="thought-dot" style={{ animationDelay: '.5s' }} cx="99" cy="-19" r="6" />
+          </g>
+        )}
+        {/* arms (behind body) */}
+        <path d="M14 62 Q 2 58 0 46" fill="none" stroke="#c2410c" strokeWidth="6" strokeLinecap="round" />
+        <g className={effectiveMood === 'wave' || reacting ? 'avatar-arm-wave' : undefined}
+          style={{ transformOrigin: '86px 62px' }}>
+          <path d="M86 62 Q 99 56 101 42" fill="none" stroke="#c2410c" strokeWidth="6" strokeLinecap="round" />
+          <circle cx="101" cy="40" r="4.6" fill="#e07856" />
+        </g>
         <circle cx="50" cy="46" r="40" fill={`url(#${gid}-face)`} />
         <ellipse cx="36" cy="30" rx="15" ry="9" fill="#fff" opacity=".38" transform="rotate(-24 36 30)" />
         {/* leaf sprout */}
-        <path d="M50 8 C 44 0, 34 0, 30 3 C 35 10, 44 12, 50 8 Z" fill="#14a37c" />
-        <path d="M52 8 C 56 -1, 66 -2, 70 1 C 66 9, 57 12, 52 8 Z" fill="#0e7a5f" />
-        {/* eyes */}
-        <g className="avatar-eye">
-          <circle cx="36" cy="44" r="5.2" fill="#26201c" />
-          <circle cx="37.8" cy="42.2" r="1.7" fill="#fff" />
+        <g className={subtle ? undefined : 'sprout-wiggle'} style={{ transformOrigin: '50px 10px' }}>
+          <path d="M50 8 C 44 0, 34 0, 30 3 C 35 10, 44 12, 50 8 Z" fill="#14a37c" />
+          <path d="M52 8 C 56 -1, 66 -2, 70 1 C 66 9, 57 12, 52 8 Z" fill="#0e7a5f" />
         </g>
-        <g className="avatar-eye">
-          <circle cx="64" cy="44" r="5.2" fill="#26201c" />
-          <circle cx="65.8" cy="42.2" r="1.7" fill="#fff" />
-        </g>
-        {/* blush + smile */}
-        <ellipse cx="27" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity=".55" />
-        <ellipse cx="73" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity=".55" />
-        <path d="M41 56 Q 50 64 59 56" fill="none" stroke="#7c2d12" strokeWidth="3.4" strokeLinecap="round" />
+        {/* eyes by mood */}
+        {effectiveMood === 'happy' ? (
+          <g fill="none" stroke="#26201c" strokeWidth="3.6" strokeLinecap="round">
+            <path d="M29 46 Q 36 38 43 46" />
+            <path d="M57 46 Q 64 38 71 46" />
+          </g>
+        ) : (
+          <g className={effectiveMood === 'thinking' ? 'avatar-eyes-think' : undefined}>
+            <g className="avatar-eye">
+              <circle cx="36" cy="44" r="5.2" fill="#26201c" />
+              <circle cx="37.8" cy="42.2" r="1.7" fill="#fff" />
+            </g>
+            <g className="avatar-eye">
+              <circle cx="64" cy="44" r="5.2" fill="#26201c" />
+              <circle cx="65.8" cy="42.2" r="1.7" fill="#fff" />
+            </g>
+          </g>
+        )}
+        {effectiveMood === 'thinking' && (
+          <g fill="none" stroke="#7c2d12" strokeWidth="2.6" strokeLinecap="round">
+            <path d="M30 34 Q 36 31 42 34" />
+            <path d="M58 34 Q 64 31 70 34" />
+          </g>
+        )}
+        {/* blush + mouth by mood */}
+        <ellipse cx="27" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity={effectiveMood === 'happy' ? '.85' : '.55'} />
+        <ellipse cx="73" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity={effectiveMood === 'happy' ? '.85' : '.55'} />
+        {effectiveMood === 'happy' ? (
+          <g>
+            <path d="M40 54 Q 50 68 60 54 Q 50 59 40 54 Z" fill="#7c2d12" />
+            <path d="M45 60 Q 50 64 55 60 Q 50 62 45 60 Z" fill="#f472b6" />
+          </g>
+        ) : effectiveMood === 'thinking' ? (
+          <circle cx="50" cy="59" r="3" fill="none" stroke="#7c2d12" strokeWidth="2.6" />
+        ) : (
+          <path d="M41 56 Q 50 64 59 56" fill="none" stroke="#7c2d12" strokeWidth="3.4" strokeLinecap="round" />
+        )}
         {/* open book */}
-        <path d="M22 78 Q 36 70 50 78 Q 64 70 78 78 L 78 92 Q 64 84 50 92 Q 36 84 22 92 Z" fill={`url(#${gid}-book)`} />
-        <path d="M50 78 L 50 92" stroke="#fdf3e0" strokeWidth="2.4" />
-        <path d="M28 81 Q 38 76 45 80 M55 80 Q 62 76 72 81" fill="none" stroke="#fdf3e0" strokeWidth="2" strokeLinecap="round" opacity=".85" />
+        <g className={subtle ? undefined : 'avatar-book'}>
+          <path d="M22 78 Q 36 70 50 78 Q 64 70 78 78 L 78 92 Q 64 84 50 92 Q 36 84 22 92 Z" fill={`url(#${gid}-book)`} />
+          <path d="M50 78 L 50 92" stroke="#fdf3e0" strokeWidth="2.4" />
+          <path d="M28 81 Q 38 76 45 80 M55 80 Q 62 76 72 81" fill="none" stroke="#fdf3e0" strokeWidth="2" strokeLinecap="round" opacity=".85" />
+        </g>
         {/* sparkles */}
-        <path className="sparkle-pop" d="M86 22 l1.8 4.6 4.6 1.8 -4.6 1.8 L86 35 l-1.8 -4.6 -4.6 -1.8 4.6 -1.8 Z" fill="#f59e0b" />
-        <path className="sparkle-pop" style={{ animationDelay: '1.2s' }} d="M13 34 l1.3 3.3 3.3 1.3 -3.3 1.3 L13 43 l-1.3 -3.3 -3.3 -1.3 3.3 -1.3 Z" fill="#14a37c" />
+        {!subtle && (
+          <>
+            <path className="sparkle-pop" d="M86 22 l1.8 4.6 4.6 1.8 -4.6 1.8 L86 35 l-1.8 -4.6 -4.6 -1.8 4.6 -1.8 Z" fill="#f59e0b" />
+            <path className="sparkle-pop" style={{ animationDelay: '1.2s' }} d="M13 34 l1.3 3.3 3.3 1.3 -3.3 1.3 L13 43 l-1.3 -3.3 -3.3 -1.3 3.3 -1.3 Z" fill="#14a37c" />
+          </>
+        )}
+        {/* heart burst on happy / tap */}
+        {(effectiveMood === 'happy') && (
+          <g>
+            {heart(8, 8, 0.8, '0s', '#f472b6')}
+            {heart(88, 2, 0.65, '.12s', '#fb7185')}
+            {heart(96, 30, 0.5, '.24s', '#f59e0b')}
+            {heart(-2, 34, 0.5, '.18s', '#14a37c')}
+          </g>
+        )}
       </svg>
-    </div>
+      {reacting && (
+        <span className="avatar-speech" role="status">
+          {DEEPUU_TAP_LINES[(taps - 1 + DEEPUU_TAP_LINES.length) % DEEPUU_TAP_LINES.length]}
+        </span>
+      )}
+    </span>
+  );
+  if (!interactive) {
+    return <div className="shrink-0" style={{ width: size, height: size }} aria-hidden>{art}</div>;
+  }
+  return (
+    <button type="button" onClick={tap} aria-label="Tap deepuu"
+      className="shrink-0 rounded-full cursor-pointer transition-transform active:scale-95 focus:outline-none focus-visible:ring-2 focus-visible:ring-gold-400"
+      style={{ width: size, height: size }}>
+      {art}
+    </button>
   );
 }
 
@@ -1354,6 +1757,12 @@ function ChatIllustration() {
 function Chat({ s }: { s: HallState }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [waving, setWaving] = useState(true);
+  const [celebrating, setCelebrating] = useState(false);
+  useEffect(() => {
+    const t = setTimeout(() => setWaving(false), 2200);
+    return () => clearTimeout(t);
+  }, []);
   const [attachment, setAttachment] = useState<PreparedAttachment | null>(null);
   const [reading, setReading] = useState(false);
   const [drag, setDrag] = useState(false);
@@ -1401,6 +1810,8 @@ function Chat({ s }: { s: HallState }) {
         ...(att.data ? { dataContext: att.data.context } : {}),
       } : undefined);
       update((d) => { d.chat.push({ id: uid('m'), role: 'bot', text: r.reply, at: new Date().toISOString() }); d.chat = d.chat.slice(-120); });
+      setCelebrating(true);
+      setTimeout(() => setCelebrating(false), 2000);
       if (att?.data?.plan) setImportOffer({ plan: att.data.plan, fileName: att.name });
     } finally { setBusy(false); }
   }
@@ -1418,15 +1829,18 @@ function Chat({ s }: { s: HallState }) {
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <div className="hero-grad hero-anim rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
+      <div className="hero-grad hero-rose hero-anim rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
-        <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-emerald-300/25" />
-        <div className="relative"><DeepuuAvatar size={54} bob /></div>
+        <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
+        <div className="relative shrink-0">
+          <DeepuuAvatar size={62} bob interactive
+            mood={busy ? 'thinking' : celebrating ? 'happy' : waving ? 'wave' : 'idle'} />
+        </div>
         <div className="relative flex-1 min-w-0">
           <div className="font-display font-bold text-[22px] leading-none">deepuu</div>
           <div className="text-xs text-emerald-100 flex items-center gap-1.5 mt-1">
             <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
-            Your study hall assistant · online · reads pictures &amp; files
+            {busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Your study hall assistant · online · reads pictures & files'}
           </div>
         </div>
         <span className="relative hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
@@ -1438,13 +1852,14 @@ function Chat({ s }: { s: HallState }) {
           <div className="card p-5 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
             <div className="relative">
-              <ChatIllustration />
-              <div className="flex items-center justify-center gap-2.5 mt-1">
-                <DeepuuAvatar size={36} bob />
-                <div className="font-display font-bold text-lg text-pine-900">
-                  Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
-                </div>
+              <div className="flex justify-center -mb-2">
+                <DeepuuAvatar size={118} bob interactive mood="wave" />
               </div>
+              <div className="font-display font-bold text-xl text-pine-900">
+                Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
+              </div>
+              <p className="text-xs text-slate-500 mt-0.5">Tap me — I like it.</p>
+              <ChatIllustration />
               <p className="text-sm text-slate-700 leading-relaxed mt-2">
                 Ask me about students, fees or attendance — or tell me an admission, fee, repair, waitlist
                 or expense and I will record it for you. I can draft notices too.
@@ -1458,7 +1873,7 @@ function Chat({ s }: { s: HallState }) {
         )}
         {s.chat.map((m) => (
           <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
-            {m.role === 'bot' && <DeepuuAvatar size={34} />}
+            {m.role === 'bot' && <DeepuuAvatar size={34} subtle />}
             <div className={`max-w-[86%] sm:max-w-[68%] px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
               m.role === 'user'
                 ? 'text-white rounded-[22px] rounded-br-md depth'
@@ -1497,7 +1912,7 @@ function Chat({ s }: { s: HallState }) {
         ))}
         {importOffer && (
           <div className="flex items-end gap-2 msg-in-l">
-            <DeepuuAvatar size={34} />
+            <DeepuuAvatar size={38} mood="happy" />
             <div className="glass-layer rounded-[22px] rounded-bl-md px-4 py-3.5 max-w-[86%] sm:max-w-[68%]">
               <div className="flex items-center gap-2 font-bold text-pine-900 text-sm">
                 <FileSpreadsheet className="w-[18px] h-[18px] text-pine-600" />
@@ -1517,7 +1932,7 @@ function Chat({ s }: { s: HallState }) {
         )}
         {busy && (
           <div className="flex items-end gap-2 msg-in-l">
-            <DeepuuAvatar size={34} bob />
+            <DeepuuAvatar size={40} mood="thinking" />
             <span className="glass-layer typing-bubble rounded-[22px] rounded-bl-md px-4 py-3.5 flex items-center gap-1.5" aria-label="deepuu is typing">
               <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </span>
@@ -1615,7 +2030,7 @@ function Reports({ s }: { s: HallState }) {
           </div>
         )} />
       {due && date === todayStr() && (
-        <div className="rounded-[26px] p-5 sm:p-6 text-white hero-grad hero-anim depth rise relative overflow-hidden">
+        <div className="rounded-[26px] p-5 sm:p-6 text-white hero-grad hero-indigo hero-anim depth rise relative overflow-hidden">
           <div className="orb w-44 h-44 -right-10 -top-20 bg-gold-400/40 floaty-slow" />
           <div className="relative flex items-center gap-4">
             <div className="icon-badge w-12 h-12 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
@@ -1806,7 +2221,7 @@ function Ops({ s }: { s: HallState }) {
       <PageTitle eyebrow="Queue & costs" title="Waitlist & Expenses"
         sub={`${st.waitlistCount} waiting · this month net ${inr(st.monthNet)}`} />
       {/* P&L hero */}
-      <div className="hero-grad hero-anim rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
+      <div className="hero-grad hero-violet hero-anim rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
         <div className="orb w-52 h-52 -right-12 -top-20 bg-gold-400/35 floaty-slow" />
         <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div>
@@ -2040,7 +2455,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
   const [cfg, setCfg] = useState(s.settings);
   const [locking, setLocking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const save = () => { update((d) => { d.settings = cfg; }); toast('Settings saved'); };
+  const save = () => { update((d) => { d.settings = { ...cfg, acSeats: d.settings.acSeats, nonAcSeats: d.settings.nonAcSeats }; }); toast('Settings saved'); };
   const run = async (fn: () => Promise<string>) => {
     try { toast(await fn()); } catch (e: any) { toast(e?.message || 'Something failed'); }
   };
@@ -2157,8 +2572,8 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
             const f = e.target.files?.[0]; if (!f) return;
             try {
               const parsed = JSON.parse(await f.text());
-              if (!Array.isArray(parsed.seats) || parsed.seats.length !== 100) throw new Error('bad');
-              update((d) => { Object.assign(d, parsed); });
+              if (!Array.isArray(parsed.seats) || parsed.seats.length === 0) throw new Error('bad');
+              update((d) => { Object.assign(d, parsed); normalizeState(d); });
               toast('Backup restored');
             } catch { toast('That backup file is not valid'); }
             e.target.value = '';
@@ -2168,6 +2583,9 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
           You can import the CSV into Google Sheets (File → Import). Cloud sync is saved on Netlify.
         </p>
       </div>
+
+      <HallCapacityCard s={s} />
+      <ResetSeatingCard s={s} />
 
       <div className="card p-5 sm:p-6 rise !border-rose-200/70" style={{ animationDelay: '210ms' }}>
         <div className="flex flex-wrap items-center gap-4">
@@ -2280,9 +2698,10 @@ export default function App() {
   const badge = (id: Tab) => id === 'repairs' && st.openRepairs > 0 ? st.openRepairs : 0;
 
   return (
-    <div className="min-h-dvh lg:flex">
+    <div className="min-h-dvh lg:flex relative">
+      <WorldScene fixed />
       {/* desktop sidebar */}
-      <aside className="hidden lg:block w-[278px] shrink-0 sticky top-0 h-dvh p-3.5 pr-0">
+      <aside className="hidden lg:block w-[278px] shrink-0 sticky top-0 h-dvh p-3.5 pr-0 relative z-10">
         <div className="hero-grad hero-anim h-full rounded-[30px] text-white flex flex-col p-5 relative overflow-hidden depth">
           <div className="orb orb-drift w-52 h-52 -right-20 -top-20 bg-gold-400/30" />
           <div className="orb orb-drift-slow w-44 h-44 -left-20 bottom-24 bg-emerald-300/20" />
@@ -2300,8 +2719,9 @@ export default function App() {
                 <button key={n.id} onClick={() => go(n.id)} aria-current={active ? 'page' : undefined}
                   className={`relative w-full flex items-center gap-3 pl-4 pr-3 py-[11px] rounded-2xl text-sm font-semibold text-left transition-all duration-200
                     ${active ? 'bg-white/15 text-white shadow-[inset_0_1px_0_rgba(255,255,255,.25)]' : 'text-emerald-50/75 hover:bg-white/10 hover:text-white hover:translate-x-0.5'}`}>
-                  {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[4px] h-6 rounded-full bg-gradient-to-b from-gold-300 to-gold-500 shadow-glow nav-indicator" />}
-                  <n.icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-gold-300' : ''}`} />
+                  {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[4px] h-6 rounded-full shadow-glow nav-indicator"
+                    style={{ background: TAB_ACCENT[n.id].grad }} />}
+                  <n.icon className="w-[18px] h-[18px] shrink-0" style={{ color: TAB_ACCENT[n.id].soft, opacity: active ? 1 : .75 }} />
                   <span className="flex-1 truncate">{n.label}</span>
                   {badge(n.id) > 0 && (
                     <span className="bg-rose-500 text-white text-[10px] font-extrabold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center">{badge(n.id)}</span>
@@ -2322,20 +2742,20 @@ export default function App() {
             <span>
               <span className="block font-display font-bold text-[15px] leading-tight">Hall occupancy</span>
               <span className="block text-xs text-emerald-100/85 mt-0.5">{st.occupied} of {st.totalSeats} seats · AC {st.acOccupied}/{st.acTotal}</span>
-              <span className="block text-[11px] font-bold text-gold-300 mt-1">Open seating →</span>
+              <span className="block text-[11px] font-bold text-sky-300 mt-1">Open seating →</span>
             </span>
           </button>
         </div>
       </aside>
 
-      <main className="flex-1 min-w-0">
+      <main className="flex-1 min-w-0 relative z-10">
         {/* mobile sticky glass header */}
-        <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-cream/80 border-b border-pine-800/10"
+        <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-[#171442]/85 border-b border-white/10"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           <div className="flex items-center gap-3 px-4 py-3 max-w-7xl mx-auto">
             <LogoMark size={42} />
             <div className="flex-1 min-w-0">
-              <div className="font-display font-bold text-[17px] leading-tight text-pine-900 truncate">{s.settings.hallName}</div>
+              <div className="font-display font-bold text-[17px] leading-tight text-cream truncate">{s.settings.hallName}</div>
               <div className="flex gap-1.5 mt-1 overflow-x-auto no-scrollbar">
                 <span className="pill pill-green !normal-case !tracking-normal !text-[10.5px]">{st.totalStudents} students</span>
                 <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px]">{st.empty} empty</span>
@@ -2347,7 +2767,7 @@ export default function App() {
               </div>
             </div>
             <button aria-label={reportBanner ? 'Daily report is ready' : 'Reports'} onClick={() => go('reports')}
-              className="relative w-11 h-11 rounded-2xl bg-white/105 border border-pine-800/10 shadow-soft flex items-center justify-center text-pine-800 shrink-0">
+              className="relative w-11 h-11 rounded-2xl bg-white/10 border border-white/15 shadow-soft flex items-center justify-center text-cream shrink-0">
               <Bell className="w-5 h-5" />
               {reportBanner && <span className="absolute top-2 right-2.5 w-2.5 h-2.5 rounded-full bg-gold-500 ring-2 ring-cream animate-pulse" />}
             </button>
@@ -2357,7 +2777,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-36 lg:pb-10">
           {reportBanner && tab !== 'reports' && (
             <button onClick={() => go('reports')}
-              className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">
+              className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-gold hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">
               <span className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/40" />
               <span className="relative icon-badge w-11 h-11 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
                 <AlarmClock className="w-[22px] h-[22px]" />
@@ -2370,7 +2790,7 @@ export default function App() {
             </button>
           )}
 
-          <div key={tab} className="page-enter">
+          <div key={tab} className={`page-enter accent-${tab}`}>
             {tab === 'home' && <Overview s={s} go={go} />}
             {tab === 'seating' && <Seating s={s} />}
             {tab === 'students' && <Students s={s} go={go} />}
@@ -2393,36 +2813,36 @@ export default function App() {
 
       {/* mobile bottom nav with raised deepuu orb */}
       <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-3 safe-bottom" aria-label="Main">
-        <div className="glass-layer rounded-[28px] grid grid-cols-5 items-end px-1.5 pt-1.5 pb-1.5 max-w-md mx-auto">
+        <div className="rounded-[28px] grid grid-cols-5 items-end px-1.5 pt-1.5 pb-1.5 max-w-md mx-auto border border-white/15 backdrop-blur-xl shadow-lift" style={{ background: 'linear-gradient(160deg, rgba(30,27,75,.92), rgba(11,61,46,.92))' }}>
           {(['home', 'seating'] as Tab[]).map((id) => {
             const n = NAV.find((x) => x.id === id)!;
             return (
               <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}
                 className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
-                  ${tab === id ? 'text-white depth' : 'text-pine-900/70'}`}
-                style={tab === id ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+                  ${tab === id ? 'text-white depth' : 'text-cream/70'}`}
+                style={tab === id ? { background: TAB_ACCENT[id].grad } : undefined}>
                 <n.icon className="w-5 h-5" />{n.label}
               </button>
             );
           })}
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
-            className="flex flex-col items-center justify-end gap-0.5 min-h-[52px] text-[10px] font-extrabold text-pine-900">
+            className="flex flex-col items-center justify-end gap-0.5 min-h-[52px] text-[10px] font-extrabold text-cream">
             <span className={`-mt-8 w-[58px] h-[58px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
               ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
-              style={{ background: 'linear-gradient(145deg,#fbbf24,#e07856 52%,#0e7a5f 130%)' }}>
-              <MessageCircle className="w-6 h-6" />
+              style={{ background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)' }}>
+              <DeepuuAvatar size={47} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
             </span>
             deepuu
           </button>
           <button onClick={() => go('reports')} aria-current={tab === 'reports' ? 'page' : undefined}
             className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
-              ${tab === 'reports' ? 'text-white depth' : 'text-pine-900/70'}`}
-            style={tab === 'reports' ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+              ${tab === 'reports' ? 'text-white depth' : 'text-cream/70'}`}
+            style={tab === 'reports' ? { background: TAB_ACCENT.reports.grad } : undefined}>
             <BarChart3 className="w-5 h-5" />Reports
             {reportBanner && <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-gold-500 animate-pulse" />}
           </button>
           <button onClick={() => setMore(true)} aria-label="More sections"
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold text-pine-900/70">
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold text-cream/70">
             <MoreHorizontal className="w-5 h-5" />More
           </button>
         </div>
@@ -2435,8 +2855,8 @@ export default function App() {
                 className={`relative rounded-[20px] p-3.5 min-h-[84px] flex flex-col items-center justify-center gap-2 text-[11px] font-bold text-center border transition-all
                   ${tab === n.id
                     ? 'text-white border-transparent depth'
-                    : 'bg-white/105 text-pine-900 border-pine-800/10 shadow-soft'}`}
-                style={tab === n.id ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+                    : 'bg-white text-pine-900 border-pine-800/10 shadow-soft'}`}
+                style={tab === n.id ? { background: TAB_ACCENT[n.id].grad } : undefined}>
                 <n.icon className={`w-[22px] h-[22px] ${tab === n.id ? 'text-gold-300' : 'text-pine-600'}`} />
                 {n.label}
                 {badge(n.id) > 0 && (

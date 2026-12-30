@@ -11,7 +11,7 @@
  * version is merged in place (no reload, page/scroll/chat input kept).
  * An empty device never overwrites a non-empty cloud (client + server guard).
  */
-import { HallState, Tombstone, emptyState, getState, replaceState, subscribe } from './store.ts';
+import { HallState, Seat, Tombstone, emptyState, getState, normalizeGender, normalizeState, replaceState, seatNumber, subscribe } from './store.ts';
 
 export interface SyncStatus {
   state: 'synced' | 'syncing' | 'offline' | 'error';
@@ -74,20 +74,50 @@ export function mergeStates(localIn: HallState, remoteIn: HallState): HallState 
   const cutoff = new Date(Date.now() - 90 * 864e5).toISOString();
   out.tombstones = [...tombMap.values()].filter((t) => t.at >= cutoff).slice(-500);
 
-  // seats by code: newest updatedAt wins; on a tie never drop an occupant
-  const remoteSeats = new Map(remote.seats.map((s) => [s.code, s]));
-  out.seats = local.seats.map((seat) => {
-    const other = remoteSeats.get(seat.code);
-    if (!other) return seat;
+  // seats by code (union of both devices — capacities may differ):
+  // newest updatedAt wins; on a tie never drop an occupant or a known
+  // gender; seats removed by a capacity reduction stay removed via
+  // tombstones (a seat edited/re-added after removal survives).
+  const cleanSeat = (seat: Seat): Seat => {
+    const copy: Seat = JSON.parse(JSON.stringify(seat));
+    for (const st of [copy.student, copy.student2]) {
+      if (st) { const g = normalizeGender((st as any).gender); if (g) st.gender = g; else delete st.gender; }
+    }
+    return copy;
+  };
+  const seatTombs = new Map(
+    out.tombstones.filter((x) => x.collection === 'seats').map((x) => [x.id, x.at]),
+  );
+  const seatByCode = new Map<string, Seat>();
+  for (const raw of [...remote.seats, ...local.seats]) {
+    const seat = cleanSeat(raw);
+    const other = seatByCode.get(seat.code);
+    if (!other) { seatByCode.set(seat.code, seat); continue; }
     const lt = seat.updatedAt || '', rt = other.updatedAt || '';
-    if (lt > rt) return seat;
-    if (rt > lt) return other;
-    const localOcc = Boolean(seat.student || seat.student2);
-    const remoteOcc = Boolean(other.student || other.student2);
-    if (localOcc && !remoteOcc) return seat;
-    if (remoteOcc && !localOcc) return other;
-    return JSON.stringify(seat) === JSON.stringify(other) ? seat : other;
-  });
+    let winner: Seat, loser: Seat;
+    if (lt > rt) { winner = seat; loser = other; }
+    else if (rt > lt) { winner = other; loser = seat; }
+    else {
+      const seatOcc = Boolean(seat.student || seat.student2);
+      const otherOcc = Boolean(other.student || other.student2);
+      if (seatOcc && !otherOcc) { winner = seat; loser = other; }
+      else if (otherOcc && !seatOcc) { winner = other; loser = seat; }
+      else if (JSON.stringify(seat) === JSON.stringify(other)) { winner = seat; loser = other; }
+      else { winner = other; loser = seat; }
+      // same-timestamp copies: never lose a known gender to a blank one
+      for (const key of ['student', 'student2'] as const) {
+        const w = winner[key], l = loser[key];
+        if (w && l && !w.gender && l.gender && w.name === l.name) w.gender = l.gender;
+      }
+    }
+    seatByCode.set(seat.code, winner);
+  }
+  out.seats = [...seatByCode.values()]
+    .filter((seat) => {
+      const at = seatTombs.get(seat.code);
+      return !at || (seat.updatedAt || '') > at;
+    })
+    .sort((a, b) => a.zone === b.zone ? seatNumber(a.code) - seatNumber(b.code) : a.zone === 'AC' ? -1 : 1);
 
   out.fees = mergeIdCollection(local.fees, remote.fees, out.tombstones, 'fees')
     .sort((a, b) => (a.date < b.date ? -1 : 1));
@@ -117,30 +147,60 @@ export function mergeStates(localIn: HallState, remoteIn: HallState): HallState 
       evening: Math.max(day.evening, other.evening),
     });
   }
-  out.attendance = [...attMap.values()].sort((a, b) => (a.date < b.date ? -1 : 1));
+  const attTombs = new Map(out.tombstones.filter((x) => x.collection === 'attendance').map((x) => [x.id, x.at]));
+  out.attendance = [...attMap.values()]
+    .filter((day) => { const at = attTombs.get(day.date); return !at || (day.updatedAt || '') > at; })
+    .sort((a, b) => (a.date < b.date ? -1 : 1));
 
   // chat + activity: union by id, chronological, capped
   const chatMap = new Map(remote.chat.map((m) => [m.id, m]));
   for (const m of local.chat) if (!chatMap.has(m.id)) chatMap.set(m.id, m);
-  out.chat = [...chatMap.values()].sort((a, b) => (a.at < b.at ? -1 : 1)).slice(-120);
+  const chatTombs = new Map(out.tombstones.filter((x) => x.collection === 'chat').map((x) => [x.id, x.at]));
+  out.chat = [...chatMap.values()]
+    .filter((m) => { const at = chatTombs.get(m.id); return !at || m.at > at; })
+    .sort((a, b) => (a.at < b.at ? -1 : 1)).slice(-120);
   const actMap = new Map(remote.activity.map((a) => [a.id, a]));
   for (const a of local.activity) if (!actMap.has(a.id)) actMap.set(a.id, a);
-  out.activity = [...actMap.values()].sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 100);
+  const actTombs = new Map(out.tombstones.filter((x) => x.collection === 'activity').map((x) => [x.id, x.at]));
+  out.activity = [...actMap.values()]
+    .filter((a) => { const at = actTombs.get(a.id); return !at || a.at > at; })
+    .sort((a, b) => (a.at < b.at ? 1 : -1)).slice(0, 100);
 
-  // settings + name: newest stamp wins; a known name beats unknown
+  // settings + name: newest stamp wins. Capacity merges by its own stamp
+  // so a capacity reduction is not undone by an unrelated settings edit.
   const ls = local.settingsUpdatedAt || '', rs = remote.settingsUpdatedAt || '';
-  out.settings = ls >= rs ? local.settings : remote.settings;
+  out.settings = { ...(ls >= rs ? local.settings : remote.settings) };
   out.settingsUpdatedAt = ls >= rs ? local.settingsUpdatedAt : remote.settingsUpdatedAt;
+  const lc = local.capacityUpdatedAt || ls, rc = remote.capacityUpdatedAt || rs;
+  const capSide = lc >= rc ? local : remote;
+  const capOf = (s: HallState, zone: 'AC' | 'NON_AC') =>
+    (zone === 'AC' ? s.settings.acSeats : s.settings.nonAcSeats) ??
+    s.seats.filter((x) => x.zone === zone).reduce((m, x) => Math.max(m, seatNumber(x.code)), 0);
+  out.settings.acSeats = capOf(capSide, 'AC');
+  out.settings.nonAcSeats = capOf(capSide, 'NON_AC');
+  out.capacityUpdatedAt = lc >= rc ? local.capacityUpdatedAt : remote.capacityUpdatedAt;
   const ln = local.userNameUpdatedAt || '', rn = remote.userNameUpdatedAt || '';
   if (local.userName && remote.userName) {
     out.userName = ln >= rn ? local.userName : remote.userName;
     out.userNameUpdatedAt = ln >= rn ? local.userNameUpdatedAt : remote.userNameUpdatedAt;
+  } else if (!local.userName && !remote.userName) {
+    out.userName = null;
+    out.userNameUpdatedAt = ln >= rn ? local.userNameUpdatedAt : remote.userNameUpdatedAt;
   } else {
-    out.userName = local.userName || remote.userName;
-    out.userNameUpdatedAt = local.userName ? local.userNameUpdatedAt : remote.userNameUpdatedAt;
+    // one side cleared the name (full reset): newer stamp wins, else known name
+    const clearedStamp = local.userName ? rn : ln;
+    const knownStamp = local.userName ? ln : rn;
+    if (clearedStamp > knownStamp) {
+      out.userName = null;
+      out.userNameUpdatedAt = clearedStamp;
+    } else {
+      out.userName = local.userName || remote.userName;
+      out.userNameUpdatedAt = local.userName ? local.userNameUpdatedAt : remote.userNameUpdatedAt;
+    }
   }
   out.migratedFromV1 = local.migratedFromV1 || remote.migratedFromV1;
-  return out;
+  // reconcile seats array to merged capacity (occupied seats always kept)
+  return normalizeState(out);
 }
 
 /* ============================ sync engine ============================ */

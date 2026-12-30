@@ -19,14 +19,15 @@ const csvCell = (v: unknown) => {
 };
 
 export function seatsCsv(s: HallState): string {
-  const head = 'Seat,Zone,Slot,Name,Phone,Shift,Fee,FeeStatus,Joined,Expiry';
+  const head = 'Seat,Zone,Slot,Name,Gender,Phone,Shift,Fee,FeeStatus,Joined,Expiry';
   const rows = allStudents(s).map((r) => [
     r.seatCode, r.zone === 'AC' ? 'AC' : 'Non-AC', r.slot, r.student.name,
+    r.student.gender === 'MALE' ? 'Male' : r.student.gender === 'FEMALE' ? 'Female' : '',
     r.student.phone || '', r.student.shift || 'full', r.student.feeAmount,
     r.student.feeStatus, r.student.joinedDate, r.student.expiryDate,
   ].map(csvCell).join(','));
   const empty = s.seats.filter((x) => !x.student).map((x) =>
-    [x.code, x.zone === 'AC' ? 'AC' : 'Non-AC', 1, '', '', '', '', 'EMPTY', '', ''].map(csvCell).join(','));
+    [x.code, x.zone === 'AC' ? 'AC' : 'Non-AC', 1, '', '', '', '', '', 'EMPTY', '', ''].map(csvCell).join(','));
   return [head, ...rows, ...empty].join('\n');
 }
 
@@ -40,7 +41,7 @@ export function importSeatsCsv(text: string): { assigned: number; skipped: numbe
 export function exportSeatsXlsx(s: HallState) {
   const rows = seatsCsv(s).split('\n').map((l) => l.split(','));
   download(`radha-seating-${todayStr()}.xlsx`,
-    buildXlsxBlob([{ name: 'Seats', rows, widths: [10, 10, 7, 24, 15, 10, 9, 12, 13, 13] }]));
+    buildXlsxBlob([{ name: 'Seats', rows, widths: [10, 10, 7, 24, 11, 15, 10, 9, 12, 13, 13] }]));
 }
 
 /* ---- QR (UPI / seat) as inline SVG string ---- */

@@ -5,7 +5,7 @@
  * runs in Node tests). Writer: stored-zip workbook, multi-sheet.
  */
 import {
-  HallState, Shift, Student, addDays, getState, logActivity, todayStr, update,
+  HallState, Shift, Student, addDays, getState, logActivity, normalizeGender, todayStr, update,
 } from './store.ts';
 
 /* ============================ xlsx writer ============================ */
@@ -91,7 +91,7 @@ async function unzipTexts(buffer: ArrayBuffer): Promise<Map<string, string>> {
   for (let i = bytes.length - 22; i >= Math.max(0, bytes.length - 65558); i--) {
     if (view.getUint32(i, true) === 0x06054b50) { eocd = i; break; }
   }
-  if (eocd < 0) throw new Error('Idi valid Excel (.xlsx) file kaadu');
+  if (eocd < 0) throw new Error('This is not a valid Excel (.xlsx) file');
   const total = view.getUint16(eocd + 10, true);
   let cursor = view.getUint32(eocd + 16, true);
   const dec = new TextDecoder('utf-8');
@@ -226,6 +226,7 @@ const HEADER_ALIASES: Record<string, string[]> = {
   zone: ['zone', 'hall', 'type', 'actype', 'room'],
   slot: ['slot', 'shared', 'occupant', 'person'],
   name: ['name', 'student', 'studentname', 'candidate', 'aspirant'],
+  gender: ['gender', 'sex', 'malefemale', 'mf'],
   phone: ['phone', 'mobile', 'contact', 'whatsapp', 'phonenumber', 'mobilenumber'],
   fee: ['fee', 'feeamount', 'monthlyfee', 'amount', 'rent', 'price'],
   feeStatus: ['feestatus', 'status', 'paid', 'paymentstatus', 'feepaid'],
@@ -356,6 +357,7 @@ export function buildImportPlan(grid: string[][], state: HallState): ImportPlan 
     const student: Student = {
       ...base,
       name,
+      gender: normalizeGender(cell(row, 'gender')) || base.gender,
       phone: cell(row, 'phone').replace(/[^\d+]/g, '') || base.phone,
       feeAmount: feeRaw ? Number(feeRaw) : base.feeAmount,
       feeStatus: /paid|yes|✓|done/i.test(statusRaw) ? 'PAID'
@@ -409,14 +411,15 @@ export async function planSeatFileImport(file: File): Promise<ImportPlan> {
 }
 
 /* ============================ template ============================ */
-export const TEMPLATE_HEADERS = ['Seat', 'Zone', 'Slot', 'Name', 'Phone', 'Fee', 'Fee Status', 'Joined Date', 'Expiry Date', 'Shift', 'Notes'];
+export const TEMPLATE_HEADERS = ['Seat', 'Zone', 'Slot', 'Name', 'Gender', 'Phone', 'Fee', 'Fee Status', 'Joined Date', 'Expiry Date', 'Shift', 'Notes'];
 
 export function templateSheets(state: HallState): XlsxSheet[] {
   const rows: (string | number)[][] = [TEMPLATE_HEADERS];
   for (const seat of state.seats) {
     const zone = seat.zone === 'AC' ? 'AC' : 'Non-AC';
     const push = (slot: number, st: Student | null | undefined) => rows.push([
-      seat.code, zone, slot, st?.name || '', st?.phone || '',
+      seat.code, zone, slot, st?.name || '',
+      st?.gender === 'MALE' ? 'Male' : st?.gender === 'FEMALE' ? 'Female' : '', st?.phone || '',
       st ? st.feeAmount : (seat.zone === 'AC' ? state.settings.defaultFeeAC : state.settings.defaultFeeNonAC),
       st?.feeStatus || '', st?.joinedDate || '', st?.expiryDate || '', st?.shift || '', st?.notes || '',
     ]);
@@ -427,18 +430,19 @@ export function templateSheets(state: HallState): XlsxSheet[] {
     ['Radha Study Hall — How to upload the Excel sheet'],
     ['1. In the "Seating" sheet, write student names in the Name column. Seat codes are already filled in.'],
     ['2. An empty Name vacates that seat. A name assigns or updates the student.'],
-    ['3. Fee Status: PAID or PENDING. Dates: 2027-01-15 or 15/01/2027 format.'],
-    ['4. Shift: morning / afternoon / evening / full. For a shared seat, add a Slot 2 row.'],
-    ['5. Save the file and upload it in the app under Seating → Excel upload. Check the preview, then confirm.'],
+    ['3. Gender: Male or Female (M / F also works) — seats are colour-coded blue for male and pink for female.'],
+    ['4. Fee Status: PAID or PENDING. Dates: 2027-01-15 or 15/01/2027 format.'],
+    ['5. Shift: morning / afternoon / evening / full. For a shared seat, add a Slot 2 row.'],
+    ['6. Save the file and upload it in the app under Seating → Excel upload. Check the preview, then confirm.'],
     [],
     TEMPLATE_HEADERS,
-    ['AC-01', 'AC', 1, 'Kavya Sharma', '9876543210', 1500, 'PAID', '2026-12-01', '2027-01-01', 'full', 'UPSC'],
-    ['AC-02', 'AC', 1, 'Ravi Kumar', '9123456780', 1500, 'PENDING', '2026-12-15', '2027-01-15', 'morning', ''],
-    ['NA-01', 'Non-AC', 1, 'Sneha', '', 1000, 'PAID', '', '', 'evening', 'If dates are empty, 30 days from today'],
+    ['AC-01', 'AC', 1, 'Kavya Sharma', 'Female', '9876543210', 1500, 'PAID', '2026-12-01', '2027-01-01', 'full', 'UPSC'],
+    ['AC-02', 'AC', 1, 'Ravi Kumar', 'Male', '9123456780', 1500, 'PENDING', '2026-12-15', '2027-01-15', 'morning', ''],
+    ['NA-01', 'Non-AC', 1, 'Sneha', 'F', '', 1000, 'PAID', '', '', 'evening', 'If dates are empty, 30 days from today'],
   ];
   return [
-    { name: 'Seating', rows, widths: [10, 10, 7, 24, 15, 9, 12, 13, 13, 11, 20] },
-    { name: 'Example', rows: example, widths: [10, 10, 7, 24, 15, 9, 12, 13, 13, 11, 34] },
+    { name: 'Seating', rows, widths: [10, 10, 7, 24, 11, 15, 9, 12, 13, 13, 11, 20] },
+    { name: 'Example', rows: example, widths: [10, 10, 7, 24, 11, 15, 9, 12, 13, 13, 11, 34] },
   ];
 }
 
