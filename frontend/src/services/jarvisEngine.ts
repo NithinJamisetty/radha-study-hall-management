@@ -470,14 +470,14 @@ function handleJarvisDrafting(text: string, lower: string): ChatResponse {
     noticeBody = `Dear Students,\n\n${text.replace(/^draft\s+(a\s+)?(notice|message)\s*(for|about)?/i, '').trim()}\n\nLet's maintain the utmost discipline and keep preparing toward your dream careers.`;
   }
 
-  const formattedNotice = `*📢 RADHA STUDY HALL – OFFICIAL NOTICE*
-📅 ${todayFormatted}
+  const formattedNotice = `📢 RADHA STUDY HALL – OFFICIAL NOTICE
+📅 ${todayFormatted}${shiftLine}
 
-*Topic: ${noticeTopic}*
+Topic: ${noticeTopic}
 
 ${noticeBody}
 
-_— Management, Radha Study Hall_`;
+— Management, Radha Study Hall`;
 
   return {
     messageId: 'msg-' + Date.now(),
