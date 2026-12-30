@@ -133,6 +133,29 @@ export async function fetchOpenAiModelResponse(
     if (exact.intent === 'CAPABILITIES' || exact.intent === 'DATA_ANSWER') return exact;
   }
 
+  // Try 0: deepuu brain — real AI via Netlify function (Gemini, key stays server-side).
+  // If no key is configured yet this fails fast and we fall through below.
+  try {
+    const controller = new AbortController();
+    const timeout = setTimeout(() => controller.abort(), 20000);
+    const res = await fetch('/.netlify/functions/ai', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ system: fullSystemPrompt, history: history.slice(-12), message: trimmed }),
+      signal: controller.signal
+    });
+    clearTimeout(timeout);
+    if (res.ok) {
+      const data = await res.json();
+      if (data.reply && data.reply.trim().length > 0) {
+        return await handleModelOutput(trimmed, data.reply);
+      }
+    }
+  } catch (err) {
+    console.warn('deepuu AI function unavailable, trying free model...', err);
+  }
+
   // Try 1: Direct Open AI Model Inference (POST JSON)
   try {
     const controller = new AbortController();
