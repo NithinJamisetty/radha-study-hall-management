@@ -1153,15 +1153,42 @@ check('data attachment: csv context + seating import detection', () => {
   check('mobile: slim bottom nav, sticky seat Save, 5 big seat tiles per row', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');
     const css2 = fs.readFileSync('src/index.css', 'utf8');
-    assert.match(app, /min-h-\[46px\] rounded-\[16px\]/); // slim nav buttons
+    assert.match(app, /min-h-\[44px\] rounded-\[14px\]/); // slim nav buttons
     assert.doesNotMatch(app, /min-h-\[52px\] rounded-\[20px\]/);
-    assert.match(app, /pb-28 lg:pb-10/); // page clears the nav
+    assert.match(app, /pb-28 lg:pb-10/); // non-chat pages clear the nav
     assert.match(app, /sticky bottom-0 z-10[^"]*Save seat|sticky bottom-0/); // sticky editor footer
     assert.match(app, /hall-row grid/);
     assert.match(css2, /\.hall-row \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
     assert.match(app, /min-h-\[70px\] sm:min-h-\[66px\]/); // taller mobile tiles
     assert.match(app, /seat-name block text-\[11\.5px\]/); // readable name, wraps not truncates
     assert.doesNotMatch(app, /truncate font-bold mt-1/);
+  });
+
+  check('mobile: bottom nav hides while drawer/modal open, Save never blocked', () => {
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    const css = fs.readFileSync('src/index.css', 'utf8');
+    assert.match(app, /classList\.add\('overlay-open'\)/); // Sheet registers overlay
+    assert.match(app, /dataset\.overlayOpen/); // nested sheets counted
+    assert.match(css, /body\.overlay-open \.mobile-bottom-nav \{ display: none !important; \}/);
+    assert.match(app, /mobile-bottom-nav lg:hidden fixed bottom-0/);
+    assert.match(app, /h-\[100dvh\] sm:h-full/); // seat drawer full-height on mobile
+    assert.match(app, /sticky bottom-0[\s\S]{0,400}Save seat/); // sticky Save footer
+    assert.match(app, /-mt-3 w-\[44px\] h-\[44px\]/); // smaller orb, less protrusion
+    assert.doesNotMatch(app, /-mt-6 w-\[50px\]/);
+  });
+  check('mobile: chat fits viewport, composer above nav, messages scroll only', () => {
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    const css = fs.readFileSync('src/index.css', 'utf8');
+    assert.match(app, /chat-shell flex flex-col min-h-0/);
+    assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
+    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(100dvh - 69px - env\(safe-area-inset-top\)\);/);
+    assert.match(css, /padding-bottom: calc\(62px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
+    assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
+    assert.match(app, /chat-bg flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
+    assert.match(app, /messagesRef\.current/); // scroll container, not page
+    assert.doesNotMatch(app, /scrollIntoView/);
+    assert.match(app, /max-w-\[210px\] sm:max-w-\[330px\]/); // empty illustration shrinks on mobile
+    assert.match(app, /tab === 'chat' \? 'chat-page/); // chat tab gets viewport-fit wrapper
   });
 }
 

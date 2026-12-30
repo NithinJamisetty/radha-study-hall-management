@@ -201,7 +201,19 @@ function Sheet({ title, sub, onClose, children, drawer = false }: {
     const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
     window.addEventListener('keydown', onKey);
     document.body.style.overflow = 'hidden';
-    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
+    // Hide the mobile bottom nav while any drawer/modal/sheet is open: the
+    // sheet lives inside <main> (its own stacking context), so the nav would
+    // otherwise paint over the sheet footer and block the Save button.
+    const open = Number(document.body.dataset.overlayOpen || 0) + 1;
+    document.body.dataset.overlayOpen = String(open);
+    document.body.classList.add('overlay-open');
+    return () => {
+      window.removeEventListener('keydown', onKey);
+      document.body.style.overflow = '';
+      const left = Math.max(0, Number(document.body.dataset.overlayOpen || 1) - 1);
+      document.body.dataset.overlayOpen = String(left);
+      if (left === 0) document.body.classList.remove('overlay-open');
+    };
   }, [onClose]);
   return (
     <div className={`fixed inset-0 z-[60] flex ${drawer ? 'items-end sm:items-stretch sm:justify-end' : 'items-end sm:items-center justify-center sm:p-5'}`}>
@@ -209,8 +221,8 @@ function Sheet({ title, sub, onClose, children, drawer = false }: {
       <div role="dialog" aria-label={title}
         className={`relative bg-paper w-full overflow-y-auto shadow-lift
           ${drawer
-            ? 'sheet-up anim-drawer max-h-[96dvh] sm:max-h-none sm:h-full sm:max-w-[440px] rounded-t-[28px] sm:rounded-none sm:rounded-l-[28px] p-5 sm:p-7 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
-            : 'sheet-up anim-pop max-w-lg max-h-[94dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]'}`}>
+            ? 'sheet-up anim-drawer h-[100dvh] sm:h-full sm:max-w-[440px] rounded-none sm:rounded-l-[28px] p-5 sm:p-7 pb-[max(1rem,env(safe-area-inset-bottom))]'
+            : 'sheet-up anim-pop max-w-lg max-h-[100dvh] sm:max-h-[94dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1rem,env(safe-area-inset-bottom))]'}`}>
         <div className="sm:hidden mx-auto w-11 h-1.5 rounded-full bg-pine-800/15 mb-4" />
         <div className="flex items-start justify-between gap-3 mb-5">
           <div>
@@ -863,7 +875,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
             </div>
           </div>
         )}
-        <div className="sticky bottom-0 z-10 -mx-5 sm:-mx-7 px-5 sm:px-7 pt-3 pb-1 flex gap-2.5 bg-paper/95 backdrop-blur border-t border-pine-800/10">
+        <div className="sticky bottom-0 z-10 -mx-5 sm:-mx-7 px-5 sm:px-7 pt-3 pb-[max(0.75rem,env(safe-area-inset-bottom))] flex gap-2.5 bg-paper/95 backdrop-blur border-t border-pine-800/10">
           <button className="btn-primary flex-1 !min-h-[50px]" onClick={save}>
             <Check className="w-4 h-4" /> Save seat
           </button>
@@ -1719,7 +1731,7 @@ function DeepuuAvatar({ size = 40, bob = false, mood = 'idle', interactive = fal
 /** Empty-state illustration: little hall of desks under a warm lamp. */
 function ChatIllustration() {
   return (
-    <svg viewBox="0 0 320 170" className="w-full max-w-[330px] mx-auto" aria-hidden>
+    <svg viewBox="0 0 320 170" className="w-full max-w-[210px] sm:max-w-[330px] mx-auto" aria-hidden>
       <defs>
         <linearGradient id="chat-illu-floor" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#e7f4ee" /><stop offset="100%" stopColor="#cfe7da" />
@@ -1775,9 +1787,13 @@ function Chat({ s }: { s: HallState }) {
   const [importOffer, setImportOffer] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
   const [preview, setPreview] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const messagesRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
   const st = deriveStats(s);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [s.chat.length, busy, importOffer]);
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (el) el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+  }, [s.chat.length, busy, importOffer]);
 
   async function onFile(f: File) {
     setReading(true);
@@ -1831,20 +1847,20 @@ function Chat({ s }: { s: HallState }) {
     { label: 'Draft a notice for tomorrow morning shift about maintaining silence', icon: Megaphone },
   ];
   return (
-    <div className="flex flex-col h-[calc(100dvh-215px)] lg:h-[calc(100dvh-72px)] min-h-[440px]"
+    <div className="chat-shell flex flex-col min-h-0"
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <div className="hero-grad hero-rose hero-anim rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
+      <div className="hero-grad hero-rose hero-anim rounded-[22px] sm:rounded-[26px] px-4 py-2.5 sm:px-5 sm:py-4 text-white flex items-center gap-3 depth mb-2.5 sm:mb-3 relative overflow-hidden shrink-0">
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
         <div className="relative shrink-0">
-          <DeepuuAvatar size={62} bob interactive
+          <DeepuuAvatar size={50} bob interactive
             mood={busy ? 'thinking' : celebrating ? 'happy' : waving ? 'wave' : 'idle'} />
         </div>
         <div className="relative flex-1 min-w-0">
-          <div className="font-display font-bold text-[22px] leading-none">deepuu</div>
-          <div className="text-xs text-emerald-100 flex items-center gap-1.5 mt-1">
+          <div className="font-display font-bold text-[19px] sm:text-[22px] leading-none">deepuu</div>
+          <div className="text-[11px] sm:text-xs text-emerald-100 flex items-center gap-1.5 mt-1 truncate">
             <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
             {busy ? 'Thinking…' : celebrating ? 'Done! Anything else?' : 'Your study hall assistant · online · reads pictures & files'}
           </div>
@@ -1853,24 +1869,24 @@ function Chat({ s }: { s: HallState }) {
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div className={`chat-bg flex-1 overflow-y-auto space-y-3.5 pr-1 pb-2 min-h-0 rounded-[26px] px-2.5 sm:px-4 pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      <div ref={messagesRef} className={`chat-bg flex-1 overflow-y-auto overscroll-contain space-y-3 sm:space-y-3.5 pr-1 pb-2 min-h-0 rounded-[22px] sm:rounded-[26px] px-2.5 sm:px-4 pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
         {s.chat.length === 0 && (
-          <div className="card p-5 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
+          <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
             <div className="relative">
               <div className="flex justify-center -mb-2">
-                <DeepuuAvatar size={118} bob interactive mood="wave" />
+                <DeepuuAvatar size={84} bob interactive mood="wave" />
               </div>
-              <div className="font-display font-bold text-xl text-pine-900">
+              <div className="font-display font-bold text-lg sm:text-xl text-pine-900">
                 Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
               </div>
               <p className="text-xs text-slate-500 mt-0.5">Tap me — I like it.</p>
               <ChatIllustration />
-              <p className="text-sm text-slate-700 leading-relaxed mt-2">
+              <p className="text-[13px] sm:text-sm text-slate-700 leading-relaxed mt-2">
                 Ask me about students, fees or attendance — or tell me an admission, fee, repair, waitlist
                 or expense and I will record it for you. I can draft notices too.
               </p>
-              <p className="text-sm text-slate-700 leading-relaxed mt-2">
+              <p className="text-[13px] sm:text-sm text-slate-700 leading-relaxed mt-2">
                 You can also <b>attach a picture or file</b> with the paperclip below — a fee receipt,
                 seating photo, Excel sheet or list — and I will read it for you.
               </p>
@@ -1946,9 +1962,9 @@ function Chat({ s }: { s: HallState }) {
         )}
         <div ref={endRef} />
       </div>
-      <div className="flex gap-2 overflow-x-auto no-scrollbar py-2.5 shrink-0 -mx-1 px-1">
+      <div className="flex gap-2 overflow-x-auto no-scrollbar py-2 sm:py-2.5 shrink-0 -mx-1 px-1">
         {chips.map((c, i) => (
-          <button key={c.label} className="chip chip-in !min-h-[40px] shadow-soft" style={{ animationDelay: `${i * 60}ms` }}
+          <button key={c.label} className="chip chip-in !min-h-[36px] sm:!min-h-[40px] shadow-soft" style={{ animationDelay: `${i * 60}ms` }}
             onClick={() => send(c.label)}>
             <c.icon className="w-3.5 h-3.5 text-gold-600 shrink-0" /> {c.label}
           </button>
@@ -1981,19 +1997,19 @@ function Chat({ s }: { s: HallState }) {
           </button>
         </div>
       )}
-      <form className="flex gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <form className="flex gap-2 sm:gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input ref={fileRef} type="file" className="hidden"
           accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
         <button type="button" aria-label="Attach a picture or file"
-          className="btn-ghost !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-soft hover-lift"
+          className="btn-ghost !rounded-full !p-0 w-[48px] h-[48px] sm:w-[54px] sm:h-[54px] !min-h-[48px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
           <Paperclip className={`w-5 h-5 ${reading ? 'animate-pulse' : ''}`} />
         </button>
-        <input className="input !rounded-full !min-h-[54px] !px-5 shadow-soft"
+        <input className="input !rounded-full !min-h-[48px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
           placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
           value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu" />
-        <button className="btn-primary btn-shine !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-orb"
+        <button className="btn-primary btn-shine !rounded-full !p-0 w-[48px] h-[48px] sm:w-[54px] sm:h-[54px] !min-h-[48px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
         </button>
@@ -2780,8 +2796,8 @@ export default function App() {
           </div>
         </header>
 
-        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-28 lg:pb-10">
-          {reportBanner && tab !== 'reports' && (
+        <div className={`max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 ${tab === 'chat' ? 'chat-page pt-2.5 sm:pt-4 lg:pt-6' : 'pt-4 sm:pt-6 lg:pt-8 pb-28 lg:pb-10'}`}>
+          {reportBanner && tab !== 'reports' && tab !== 'chat' && (
             <button onClick={() => go('reports')}
               className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-gold hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">
               <span className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/40" />
@@ -2818,13 +2834,13 @@ export default function App() {
       </main>
 
       {/* mobile bottom nav with raised deepuu orb */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-2 safe-bottom" aria-label="Main">
-        <div className="rounded-[22px] grid grid-cols-5 items-end px-1 pt-1 pb-1 max-w-md mx-auto border border-white/15 backdrop-blur-xl shadow-lift" style={{ background: 'linear-gradient(160deg, rgba(30,27,75,.92), rgba(11,61,46,.92))' }}>
+      <nav className="mobile-bottom-nav lg:hidden fixed bottom-0 inset-x-0 z-40 px-2" aria-label="Main">
+        <div className="rounded-t-[20px] rounded-b-none grid grid-cols-5 items-end px-1 pt-1 pb-[max(0.3rem,env(safe-area-inset-bottom))] max-w-md mx-auto border border-b-0 border-white/15 backdrop-blur-xl shadow-lift" style={{ background: 'linear-gradient(160deg, rgba(30,27,75,.92), rgba(11,61,46,.92))' }}>
           {(['home', 'seating'] as Tab[]).map((id) => {
             const n = NAV.find((x) => x.id === id)!;
             return (
               <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold transition-all
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold transition-all
                   ${tab === id ? 'text-white depth' : 'text-cream/70'}`}
                 style={tab === id ? { background: TAB_ACCENT[id].grad } : undefined}>
                 <n.icon className="w-5 h-5" />{n.label}
@@ -2832,23 +2848,23 @@ export default function App() {
             );
           })}
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
-            className="flex flex-col items-center justify-end gap-0 min-h-[46px] text-[9.5px] font-extrabold text-cream">
-            <span className={`-mt-6 w-[50px] h-[50px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
+            className="flex flex-col items-center justify-end gap-0 min-h-[44px] text-[9.5px] font-extrabold text-cream">
+            <span className={`-mt-3 w-[44px] h-[44px] rounded-full flex items-center justify-center text-white ring-[3px] ring-cream shadow-orb transition-transform active:scale-95
               ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
               style={{ background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)' }}>
-              <DeepuuAvatar size={40} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
+              <DeepuuAvatar size={34} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
             </span>
             deepuu
           </button>
           <button onClick={() => go('reports')} aria-current={tab === 'reports' ? 'page' : undefined}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold transition-all
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold transition-all
               ${tab === 'reports' ? 'text-white depth' : 'text-cream/70'}`}
             style={tab === 'reports' ? { background: TAB_ACCENT.reports.grad } : undefined}>
             <BarChart3 className="w-5 h-5" />Reports
             {reportBanner && <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-gold-500 animate-pulse" />}
           </button>
           <button onClick={() => setMore(true)} aria-label="More sections"
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold text-cream/70">
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[44px] rounded-[14px] text-[9.5px] font-bold text-cream/70">
             <MoreHorizontal className="w-5 h-5" />More
           </button>
         </div>
@@ -2875,7 +2891,7 @@ export default function App() {
         </Sheet>
       )}
       {toastMsg && (
-        <div className="fixed left-1/2 bottom-[96px] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
+        <div className="fixed left-1/2 bottom-[calc(76px+env(safe-area-inset-bottom))] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
           <div className="glass-dark text-white text-sm font-semibold pl-4 pr-5 py-3.5 rounded-full flex items-center gap-2.5">
             <span className="icon-badge check-pop w-6 h-6 !rounded-full shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
               <Check className="w-3.5 h-3.5" />
