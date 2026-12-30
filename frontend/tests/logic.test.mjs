@@ -1142,8 +1142,13 @@ check('data attachment: csv context + seating import detection', () => {
     assert.doesNotMatch(scene, /world-hotspot-label/);
     assert.doesNotMatch(css, /world-hotspot-label/);
     assert.match(scene, /aria-label=\{h\.hint\}/);
-    assert.match(scene, /world-hotspot-ring/);
+    assert.doesNotMatch(scene, /world-hotspot-ring/); // no visible circles on items
+    assert.doesNotMatch(css, /world-hotspot-ring|world-ring/);
     assert.match(css, /\.world-hotspot:hover/);
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    assert.doesNotMatch(app, /Room shortcuts/); // no name chips row under the scene
+    assert.doesNotMatch(app, /WORLD_HOTSPOTS\.map/);
+    assert.doesNotMatch(app, /Tap deepuu on the table/); // no hint line listing names
   });
   check('mobile: slim bottom nav, sticky seat Save, 5 big seat tiles per row', () => {
     const app = fs.readFileSync('src/App.tsx', 'utf8');

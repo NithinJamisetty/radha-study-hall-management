@@ -23,7 +23,6 @@ import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } fro
 import { PreparedAttachment, planSummary, prepareAttachment } from './attach.ts';
 import { SyncStatus, startSync } from './sync.ts';
 import { HallWorld } from './scene.tsx';
-import { WORLD_HOTSPOTS } from './world.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
@@ -573,12 +572,6 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
         <HallWorld go={go}
           occupancy={`${st.occupied}/${st.totalSeats} seats filled · ${pct}%`}
           todayFees={`${inr(st.todayFees.total)} collected today`} />
-        <div className="flex flex-wrap gap-1.5 mt-2.5" aria-label="Room shortcuts">
-          {WORLD_HOTSPOTS.map((h) => (
-            <button key={h.id} className="chip" title={h.hint} onClick={() => go(h.tab)}>{h.label}</button>
-          ))}
-        </div>
-        <p className="text-xs text-slate-300 mt-2">Tap deepuu on the table to chat, the laptop for home, the left desk for seating — every object in the room opens its page.</p>
       </div>
       {/* hero band */}
       <div className="hero-grad hero-emerald hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">

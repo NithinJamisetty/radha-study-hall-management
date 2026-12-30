@@ -260,7 +260,6 @@ export function HallWorld({ go, compact = false, occupancy, todayFees }: {
         <button key={h.id} type="button" className={`world-hotspot ${h.primary ? 'world-hotspot-primary' : ''}`}
           style={{ left: `${h.x}%`, top: `${h.y}%`, width: `${h.w}%`, height: `${h.h}%` }}
           aria-label={h.hint} title={h.hint} onClick={() => go(h.tab)}>
-          <span className="world-hotspot-ring" aria-hidden />
         </button>
       ))}
 
