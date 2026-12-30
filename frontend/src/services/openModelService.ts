@@ -4,7 +4,7 @@
  */
 
 import { processMessageLocally } from './localAiEngine.ts';
-import { processJarvisMessage, getJarvisMemories, isQuestionText } from './jarvisEngine.ts';
+import { processJarvisMessage, getJarvisMemories, addJarvisMemory, isQuestionText } from './jarvisEngine.ts';
 import { getLocalDashboardStats } from './localAiEngine.ts';
 import { fetchSeats, getSeatSummary } from './seatService.ts';
 import {
@@ -119,6 +119,20 @@ export async function fetchOpenAiModelResponse(
     statsContext = `\n\nLive Dashboard Stats today: Active Students ${st.totalActiveStudents}, New Admissions ${st.todayNewAdmissions}, Students Left ${st.todayStudentsLeft}, Fee Collected ₹${st.todayFeeCollected} from ${st.todayFeePaidCount} students, Attendance Morning ${st.morningAttendance ?? 0} / Afternoon ${st.afternoonAttendance ?? 0} / Evening ${st.eveningAttendance ?? 0}, Open Maintenance Tickets ${st.openMaintenanceTickets}.`;
   } catch { /* non-fatal */ }
 
+  // Learn the user's name from anything they already said in this chat.
+  try {
+    const said = [...history.filter(h => h.role === 'user').map(h => h.text), trimmed].join('\n');
+    const nameHits = [...said.matchAll(/na peru\s+([A-Za-z]{3,20})(?!\s*(?:enti|kaadhu|kadu))/gi)];
+    const lastName = nameHits.length ? nameHits[nameHits.length - 1][1] : null;
+    if (lastName && !/^(enti|emiti)$/i.test(lastName)) {
+      const pretty = lastName.charAt(0).toUpperCase() + lastName.slice(1).toLowerCase();
+      const existing = getJarvisMemories().find(m => m.title === 'User Name');
+      if (!existing || !existing.content.includes(pretty)) {
+        addJarvisMemory('User Name', `The user's name is ${pretty}. Always call them ${pretty}.`, 'contact', 'learned from chat');
+      }
+    }
+  } catch { /* non-fatal */ }
+
   const memories = getJarvisMemories();
   const memoryContext = memories.length > 0 
     ? `\n\nLearned Study Hall Custom Rules:\n${memories.map(m => `- [${m.category.toUpperCase()}] ${m.title}: ${m.content}`).join('\n')}`
@@ -128,9 +142,11 @@ export async function fetchOpenAiModelResponse(
 
   // Exact-answer route: capability + data questions are answered from live app data,
   // so the free model can never invent counts or repeat a canned insight.
-  if (isQuestionText(trimmed) && /(what can you do|em cheyagalaru|how many|how much|entha|enni|students|seats|occupancy|fees? paid|paid.*fee|attendance)/i.test(trimmed)) {
+  if (/(what can you do|em cheyagalaru|how many|how much|entha|enni|students|seats|occupancy|fees? paid|paid.*fee|attendance|na peru enti|what is my name)/i.test(trimmed) ||
+      /^(hi|hello|hey|namaste)\b/i.test(trimmed) ||
+      (/(notice|message)/i.test(trimmed) && /(draft|chey|rayi|raayi)/i.test(trimmed))) {
     const exact = processJarvisMessage(trimmed);
-    if (exact.intent === 'CAPABILITIES' || exact.intent === 'DATA_ANSWER') return exact;
+    if (['CAPABILITIES','DATA_ANSWER','GREETING','MEMORY_RECALL','NOTICE_DRAFT'].includes(exact.intent)) return exact;
   }
 
   // Try 0: deepuu brain — real AI via Netlify function (Gemini, key stays server-side).

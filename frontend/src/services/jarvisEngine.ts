@@ -443,7 +443,12 @@ function handleJarvisRecall(text: string, lower: string): ChatResponse {
  * Handles drafting notices, announcements, and WhatsApp broadcasts
  */
 function handleJarvisDrafting(text: string, lower: string): ChatResponse {
-  const todayFormatted = new Date().toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const noticeDate = new Date();
+  if (/(repu|tomorrow)/.test(lower)) noticeDate.setDate(noticeDate.getDate() + 1);
+  const todayFormatted = noticeDate.toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  const shiftLine = lower.includes('morning') ? '\n🕐 Morning shift students ki ee notice varthisthundi.' :
+    lower.includes('evening') ? '\n🕐 Evening shift students ki ee notice varthisthundi.' :
+    lower.includes('afternoon') ? '\n🕐 Afternoon shift students ki ee notice varthisthundi.' : '';
 
   let noticeTopic = 'Important Announcement';
   let noticeBody = 'Please note our upcoming operational guidelines to ensure an uninterrupted and disciplined study environment.';
@@ -476,7 +481,7 @@ _— Management, Radha Study Hall_`;
 
   return {
     messageId: 'msg-' + Date.now(),
-    reply: `✍️ **Jarvis Notice Drafter Ready!** Here is your professionally formatted announcement ready to copy or dispatch to WhatsApp:
+    reply: `✍️ Notice ready, chudu:\n
 
 \`\`\`text
 ${formattedNotice}
@@ -693,7 +698,7 @@ function handleJarvisGeneralChat(text: string, lower: string): ChatResponse {
   if (isGreeting) {
     return {
       messageId: 'msg-' + Date.now(),
-      reply: `Heyy 👋 Nenu ikkade, nee study hall chusukuntunna.
+      reply: `Heyy${(() => { const m = memories.find(x => x.title === 'User Name'); const n = m?.content.match(/name is ([A-Za-z ]+?)\./)?.[1]; return n ? ' ' + n : ''; })()} 👋 Nenu deepuu, nee study hall chusukuntunna.
 
 Em cheyamantav? Students/fees/attendance adugu, leda admission/fee update cheppu record chestha, seat change cheyamanna chestha, notice draft cheyamanna chestha.
 
