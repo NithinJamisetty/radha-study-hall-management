@@ -24,18 +24,19 @@ export interface Seat {
   zone: 'AC' | 'NON_AC';
   student: Student | null;
   student2?: Student | null; // dual / shared-shift occupant
+  updatedAt?: string; // sync: last local change to this seat
 }
 
 export interface WaitlistEntry {
   id: string; name: string; phone?: string;
   preferredZone: 'AC' | 'NON_AC' | 'ANY';
   preferredShift: Shift | 'full';
-  examTarget?: string; notes?: string; createdAt: string;
+  examTarget?: string; notes?: string; createdAt: string; updatedAt?: string;
 }
 
 export interface Expense {
   id: string; date: string; category: string;
-  description: string; amount: number; paidVia: 'UPI' | 'Cash' | 'Bank';
+  description: string; amount: number; paidVia: 'UPI' | 'Cash' | 'Bank'; updatedAt?: string;
 }
 
 export interface HallSettings {
@@ -43,7 +44,7 @@ export interface HallSettings {
   defaultFeeAC: number; defaultFeeNonAC: number; reportTime: string; reportEnabled: boolean;
 }
 
-export interface SavedReport { id: string; date: string; body: string; sentAt?: string; }
+export interface SavedReport { id: string; date: string; body: string; sentAt?: string; updatedAt?: string; }
 
 export interface Activity { id: string; at: string; text: string; }
 
@@ -53,6 +54,7 @@ export interface FeeCollection {
   studentName: string;
   seatCode?: string;
   amount: number;
+  updatedAt?: string;
 }
 
 export interface AttendanceDay {
@@ -60,6 +62,7 @@ export interface AttendanceDay {
   morning: number;
   afternoon: number;
   evening: number;
+  updatedAt?: string;
 }
 
 export interface Repair {
@@ -70,6 +73,7 @@ export interface Repair {
   status: 'OPEN' | 'RESOLVED';
   createdAt: string;
   resolvedAt?: string;
+  updatedAt?: string;
 }
 
 export interface Notice {
@@ -79,6 +83,7 @@ export interface Notice {
   topic: string;
   body: string;
   createdAt: string;
+  updatedAt?: string;
 }
 
 export interface ChatMessage {
@@ -86,6 +91,8 @@ export interface ChatMessage {
   role: 'user' | 'bot';
   text: string;
   at: string;
+  /** attachment shown with the message (small thumb only, never full image) */
+  attachment?: { name: string; kind: 'image' | 'data'; thumb?: string; summary?: string };
 }
 
 export interface Memory {
@@ -93,7 +100,10 @@ export interface Memory {
   title: string;
   content: string;
   learnedAt: string;
+  updatedAt?: string;
 }
+
+export interface Tombstone { collection: string; id: string; at: string; }
 
 export interface HallState {
   version: 3;
@@ -111,6 +121,10 @@ export interface HallState {
   settings: HallSettings;
   reports: SavedReport[];
   activity: Activity[];
+  /** sync bookkeeping (multi-device) */
+  tombstones?: Tombstone[];
+  settingsUpdatedAt?: string;
+  userNameUpdatedAt?: string;
 }
 
 export const STORE_KEY = 'radha_v3_store';
@@ -153,6 +167,7 @@ export function emptyState(): HallState {
     settings: { hallName: 'Radha Study Hall', upiId: '', upiPayeeName: 'Radha Study Hall', defaultFeeAC: 1500, defaultFeeNonAC: 1000, reportTime: '21:00', reportEnabled: true },
     reports: [],
     activity: [],
+    tombstones: [],
   };
 }
 
@@ -304,12 +319,62 @@ function persist() {
   } catch { /* quota */ }
 }
 
+const ID_COLLECTIONS = ['fees', 'repairs', 'notices', 'memories', 'waitlist', 'expenses', 'reports'] as const;
+
+/**
+ * Sync bookkeeping: stamp whatever a local mutation changed with updatedAt,
+ * and record tombstones for removed records, so multi-device merge can tell
+ * newest-wins per record and never resurrect deletions.
+ */
+function stampChanges(prev: HallState, next: HallState, now: string) {
+  const strip = (o: any) => { const c = { ...o }; delete c.updatedAt; return JSON.stringify(c); };
+  const prevSeats = new Map(prev.seats.map((s) => [s.code, s]));
+  for (const seat of next.seats) {
+    const before = prevSeats.get(seat.code);
+    if (!before || strip(before) !== strip(seat)) seat.updatedAt = now;
+  }
+  for (const key of ID_COLLECTIONS) {
+    const before = new Map((prev[key] as any[]).map((r) => [r.id, r]));
+    const afterIds = new Set<string>();
+    for (const rec of next[key] as any[]) {
+      afterIds.add(rec.id);
+      const old = before.get(rec.id);
+      if (!old || strip(old) !== strip(rec)) rec.updatedAt = now;
+    }
+    for (const old of prev[key] as any[]) {
+      if (!afterIds.has(old.id)) {
+        next.tombstones = next.tombstones || [];
+        if (!next.tombstones.some((t) => t.collection === key && t.id === old.id))
+          next.tombstones.push({ collection: key, id: old.id, at: now });
+      }
+    }
+  }
+  const prevAtt = new Map(prev.attendance.map((a) => [a.date, a]));
+  for (const day of next.attendance) {
+    const before = prevAtt.get(day.date);
+    if (!before || strip(before) !== strip(day)) day.updatedAt = now;
+  }
+  if (JSON.stringify(prev.settings) !== JSON.stringify(next.settings)) next.settingsUpdatedAt = now;
+  if (prev.userName !== next.userName) next.userNameUpdatedAt = now;
+  if (next.tombstones && next.tombstones.length > 500)
+    next.tombstones = next.tombstones.slice(-500);
+}
+
 /** Apply a mutation, persist, notify. Returns the new state. */
 export function update(mutator: (draft: HallState) => void): HallState {
   const current = getState();
   const draft: HallState = JSON.parse(JSON.stringify(current));
   mutator(draft);
+  stampChanges(current, draft, new Date().toISOString());
   state = draft;
+  persist();
+  listeners.forEach((fn) => fn());
+  return state;
+}
+
+/** Replace state wholesale (sync apply): no stamping, persist + notify. */
+export function replaceState(next: HallState): HallState {
+  state = { ...emptyState(), ...next };
   persist();
   listeners.forEach((fn) => fn());
   return state;

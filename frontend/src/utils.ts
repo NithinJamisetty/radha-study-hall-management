@@ -70,24 +70,14 @@ export function feeReminderText(s: HallState, seat: Seat): string {
 export const waLink = (phone: string | undefined, text: string) =>
   `https://wa.me/${phone ? '91' + phone.replace(/\D/g, '').slice(-10) : ''}?text=${encodeURIComponent(text)}`;
 
-/* ---- cloud sync via existing netlify cloud function ---- */
+/* ---- cloud sync: live multi-device engine (src/sync.ts) ---- */
 export async function cloudPush(): Promise<string> {
-  const res = await fetch('/.netlify/functions/cloud/app-state', {
-    method: 'PUT', credentials: 'include',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ v3Store: getState(), v3SavedAt: new Date().toISOString() }),
-  });
-  if (!res.ok) throw new Error(`Cloud push failed (${res.status})`);
-  return 'Saved to cloud ✓';
+  const { syncNow } = await import('./sync.ts');
+  return syncNow();
 }
 export async function cloudPull(): Promise<string> {
-  const res = await fetch('/.netlify/functions/cloud/app-state', { credentials: 'include' });
-  if (!res.ok) throw new Error(`Cloud pull failed (${res.status})`);
-  const data = await res.json();
-  const remote = data?.appState?.v3Store || data?.v3Store;
-  if (!remote || !Array.isArray(remote.seats)) throw new Error('No saved data found in the cloud');
-  update((d) => { Object.assign(d, remote); });
-  return 'Data loaded from cloud ✓';
+  const { syncNow } = await import('./sync.ts');
+  return syncNow();
 }
 
 /* ---- push notifications ---- */

@@ -3,8 +3,8 @@ import {
   AlarmClock, Armchair, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Box, CalendarCheck,
   CalendarClock, CalendarDays, Check, ChevronRight, CircleCheck, ClipboardList, Clock, CloudDownload,
   CloudSun, CloudUpload, Coins, Copy, Database, Download, Eye, EyeOff, FileSpreadsheet, FileText,
-  Flower2, GraduationCap, History, Home, IndianRupee, KeyRound, LayoutGrid, ListOrdered, Lock,
-  LogOut, Megaphone, MessageCircle, Minus, Moon, MoreHorizontal, Phone, Plus, QrCode, Receipt,
+  GraduationCap, History, Home, IndianRupee, KeyRound, LayoutGrid, ListOrdered, Lock,
+  Image as ImageIcon, LogOut, Megaphone, MessageCircle, Minus, Moon, MoreHorizontal, Paperclip, Phone, Plus, QrCode, Receipt,
   RotateCcw, Search, Send, Settings as SettingsIcon, Share2, ShieldCheck, Snowflake, Sparkles,
   Sun, Sunrise, Sunset, Trash2, TrendingUp, TriangleAlert, Upload, Users, Wallet, Wrench, X,
 } from 'lucide-react';
@@ -19,6 +19,8 @@ import {
   inr, qrSvg, seatsCsv, upiLink, waLink,
 } from './utils.ts';
 import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
+import { PreparedAttachment, planSummary, prepareAttachment } from './attach.ts';
+import { SyncStatus, startSync } from './sync.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
@@ -276,8 +278,8 @@ function MiniHall({ className = '' }: { className?: string }) {
 }
 function Splash({ hallName }: { hallName: string }) {
   return (
-    <div className="min-h-dvh hero-grad text-white relative overflow-hidden flex flex-col items-center justify-center px-6 py-12 text-center">
-      <div className="orb w-72 h-72 -top-24 -right-20 bg-gold-400/30 floaty-slow" />
+    <div className="min-h-dvh hero-grad hero-anim text-white relative overflow-hidden flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="orb orb-drift w-72 h-72 -top-24 -right-20 bg-gold-400/30" />
       <div className="orb w-80 h-80 -bottom-32 -left-24 bg-emerald-400/25" />
       <div className="relative rise flex flex-col items-center">
         <LogoMark size={76} orb />
@@ -345,7 +347,7 @@ function Unlock({ status, hallName, onUnlocked }: {
   return (
     <div className="min-h-dvh lg:grid lg:grid-cols-[1.08fr_1fr]">
       {/* brand / 3D hall panel */}
-      <section className="hero-grad text-white relative overflow-hidden px-6 pt-10 pb-8 lg:p-14 flex flex-col justify-center">
+      <section className="hero-grad hero-anim text-white relative overflow-hidden px-6 pt-10 pb-8 lg:p-14 flex flex-col justify-center">
         <div className="orb w-80 h-80 -top-28 -right-24 bg-gold-400/30 floaty-slow" />
         <div className="orb w-64 h-64 bottom-[-90px] left-[-70px] bg-emerald-400/25" />
         <div className="relative max-w-xl mx-auto w-full lg:mx-0">
@@ -489,9 +491,9 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   return (
     <div className="space-y-4 sm:space-y-5">
       {/* hero band */}
-      <div className="hero-grad rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
-        <div className="orb w-56 h-56 -right-10 -top-16 bg-gold-400/35 floaty-slow" />
-        <div className="orb w-44 h-44 right-40 -bottom-24 bg-emerald-300/25" />
+      <div className="hero-grad hero-anim rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
+        <div className="orb orb-drift w-56 h-56 -right-10 -top-16 bg-gold-400/35" />
+        <div className="orb orb-drift-slow w-44 h-44 right-40 -bottom-24 bg-emerald-300/25" />
         <div className="relative flex flex-wrap items-center gap-6 justify-between">
           <div className="min-w-[240px] flex-1">
             <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-300 flex items-center gap-2">
@@ -505,7 +507,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               {st.totalStudents} students learning · {st.empty} seats still empty · {inr(st.todayFees.total)} collected today
             </p>
             <div className="flex flex-wrap gap-2.5 mt-5">
-              <button className="btn-gold" onClick={() => go('chat')}>
+              <button className="btn-gold btn-shine" onClick={() => go('chat')}>
                 <MessageCircle className="w-4 h-4" /> Chat with deepuu
               </button>
               <button className="btn-ghost !bg-white/10 !text-white !border-white/30 backdrop-blur hover:!bg-white/20" onClick={() => go('reports')}>
@@ -552,7 +554,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
           sub={`Collected ${inr(st.monthFees)} · Expenses ${inr(st.monthExpenses)}`} />
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+      <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
         <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '120ms' }}>
           <CardHead icon={BarChart3} title="Fee collection" sub="Last 7 days"
             right={<button className="chip" onClick={() => go('fees')}>Fees <ArrowUpRight className="w-3.5 h-3.5" /></button>} />
@@ -581,7 +583,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-4 sm:gap-5">
+      <div className="stagger grid lg:grid-cols-3 gap-4 sm:gap-5">
         <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '140ms' }}>
           <CardHead icon={TriangleAlert} title="Expiring / overdue" sub="Fees needing attention" />
           {expiryRows.length === 0
@@ -758,6 +760,17 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
 }
 
 function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
+  const sig = `${seat.student?.name || ''}|${seat.student?.feeStatus || ''}|${seat.student2?.name || ''}`;
+  const prevSig = useRef(sig);
+  const [changed, setChanged] = useState(false);
+  useEffect(() => {
+    if (prevSig.current !== sig) {
+      prevSig.current = sig;
+      setChanged(true);
+      const t = setTimeout(() => setChanged(false), 2400);
+      return () => clearTimeout(t);
+    }
+  }, [sig]);
   const pending = [seat.student, seat.student2].some((y) => y?.feeStatus === 'PENDING');
   const bg = !seat.student
     ? 'linear-gradient(150deg,#ffffff,#e9f2ec)'
@@ -766,7 +779,7 @@ function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
       : 'linear-gradient(150deg,#17b287,#0b4a38)';
   return (
     <button onClick={() => onEdit(seat)} aria-label={`${seat.code}${seat.student ? `, ${seat.student.name}` : ', empty'}`}
-      className="seat-3d text-left min-h-[44px] sm:min-h-[58px] p-[3px] sm:p-1.5 overflow-hidden"
+      className={`seat-3d text-left min-h-[44px] sm:min-h-[58px] p-[3px] sm:p-1.5 overflow-hidden ${changed ? 'seat-changed' : ''}`}
       style={{ background: bg, color: seat.student ? '#fff' : 'var(--pine)' }}>
       <span className="block text-[8px] min-[420px]:text-[9.5px] sm:text-[10px] font-extrabold tracking-tight leading-none">{seat.code}</span>
       <span className="hidden min-[420px]:block text-[9px] sm:text-[10.5px] leading-tight truncate font-semibold mt-1">
@@ -951,7 +964,7 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
   ];
   return (
     <Sheet title="Excel import preview" sub={`${fileName} · ${c.detected} rows found. Nothing changes until you confirm.`} onClose={onClose}>
-      <div className="grid grid-cols-3 gap-2 mb-5">
+      <div className="stagger grid grid-cols-3 gap-2 mb-5">
         {tiles.map((t) => (
           <div key={t.label} className="rounded-2xl border border-pine-800/10 bg-white/100 p-3 text-center">
             <div className="font-display font-bold text-[22px] leading-none text-pine-900">{t.n}</div>
@@ -1032,7 +1045,7 @@ function Students({ s, go }: { s: HallState; go: (t: Tab) => void }) {
             action={<button className="btn-primary" onClick={() => go('seating')}><Armchair className="w-4 h-4" /> Open seating</button>} />
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
+        <div className="stagger grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
           {rows.map((r, i) => {
             const left = daysLeft(r.student.expiryDate);
             const pctLeft = Math.max(0, Math.min(100, (left / 30) * 100));
@@ -1140,7 +1153,7 @@ function Fees({ s }: { s: HallState }) {
           <button className="btn-primary !min-h-[48px]" onClick={record}><Check className="w-4 h-4" /> Record payment</button>
         </div>
       </div>
-      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+      <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
         <div className="card p-5 sm:p-6 rise">
           <CardHead icon={Clock} title={`Pending fees (${pending.length})`} sub="Students still to pay this month" />
           {pending.length === 0
@@ -1209,7 +1222,7 @@ function Attendance({ s }: { s: HallState }) {
             <input id="att-date" type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
         )} />
-      <div className="grid sm:grid-cols-3 gap-3.5 sm:gap-4 scene">
+      <div className="stagger grid sm:grid-cols-3 gap-3.5 sm:gap-4 scene">
         {(['morning', 'afternoon', 'evening'] as Shift[]).map((sh, i) => {
           const M = meta[sh];
           const pctOf = Math.min(100, (row[sh] / Math.max(1, st.totalStudents)) * 100);
@@ -1246,73 +1259,224 @@ function Attendance({ s }: { s: HallState }) {
 }
 
 /* ---------------- deepuu chat ---------------- */
-function DeepuuAvatar({ size = 40 }: { size?: number }) {
+/** deepuu — original illustrated avatar: warm gradient orb, blinking eyes, book. */
+function DeepuuAvatar({ size = 40, bob = false }: { size?: number; bob?: boolean }) {
+  const gid = useMemo(() => `deepuu-${Math.random().toString(36).slice(2, 8)}`, []);
   return (
-    <div className="icon-badge shrink-0" style={{
-      width: size, height: size, borderRadius: size * 0.36,
-      background: 'linear-gradient(145deg,#fbbf24,#e07856 55%,#0e7a5f 135%)',
-    }}>
-      <Flower2 style={{ width: size * 0.56, height: size * 0.56 }} />
+    <div className={`shrink-0 ${bob ? 'avatar-bob' : ''}`} style={{ width: size, height: size }} aria-hidden>
+      <svg viewBox="0 0 100 100" className="w-full h-full" style={{ filter: 'drop-shadow(0 8px 16px rgba(11,61,46,.35))' }}>
+        <defs>
+          <radialGradient id={`${gid}-face`} cx="35%" cy="28%" r="85%">
+            <stop offset="0%" stopColor="#ffe9c4" />
+            <stop offset="45%" stopColor="#fbbf24" />
+            <stop offset="78%" stopColor="#e07856" />
+            <stop offset="100%" stopColor="#c2410c" />
+          </radialGradient>
+          <linearGradient id={`${gid}-book`} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#14a37c" />
+            <stop offset="100%" stopColor="#0b3d2e" />
+          </linearGradient>
+        </defs>
+        <circle cx="50" cy="46" r="40" fill={`url(#${gid}-face)`} />
+        <ellipse cx="36" cy="30" rx="15" ry="9" fill="#fff" opacity=".38" transform="rotate(-24 36 30)" />
+        {/* leaf sprout */}
+        <path d="M50 8 C 44 0, 34 0, 30 3 C 35 10, 44 12, 50 8 Z" fill="#14a37c" />
+        <path d="M52 8 C 56 -1, 66 -2, 70 1 C 66 9, 57 12, 52 8 Z" fill="#0e7a5f" />
+        {/* eyes */}
+        <g className="avatar-eye">
+          <circle cx="36" cy="44" r="5.2" fill="#26201c" />
+          <circle cx="37.8" cy="42.2" r="1.7" fill="#fff" />
+        </g>
+        <g className="avatar-eye">
+          <circle cx="64" cy="44" r="5.2" fill="#26201c" />
+          <circle cx="65.8" cy="42.2" r="1.7" fill="#fff" />
+        </g>
+        {/* blush + smile */}
+        <ellipse cx="27" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity=".55" />
+        <ellipse cx="73" cy="57" rx="6" ry="3.6" fill="#f472b6" opacity=".55" />
+        <path d="M41 56 Q 50 64 59 56" fill="none" stroke="#7c2d12" strokeWidth="3.4" strokeLinecap="round" />
+        {/* open book */}
+        <path d="M22 78 Q 36 70 50 78 Q 64 70 78 78 L 78 92 Q 64 84 50 92 Q 36 84 22 92 Z" fill={`url(#${gid}-book)`} />
+        <path d="M50 78 L 50 92" stroke="#fdf3e0" strokeWidth="2.4" />
+        <path d="M28 81 Q 38 76 45 80 M55 80 Q 62 76 72 81" fill="none" stroke="#fdf3e0" strokeWidth="2" strokeLinecap="round" opacity=".85" />
+        {/* sparkles */}
+        <path className="sparkle-pop" d="M86 22 l1.8 4.6 4.6 1.8 -4.6 1.8 L86 35 l-1.8 -4.6 -4.6 -1.8 4.6 -1.8 Z" fill="#f59e0b" />
+        <path className="sparkle-pop" style={{ animationDelay: '1.2s' }} d="M13 34 l1.3 3.3 3.3 1.3 -3.3 1.3 L13 43 l-1.3 -3.3 -3.3 -1.3 3.3 -1.3 Z" fill="#14a37c" />
+      </svg>
     </div>
   );
 }
+
+/** Empty-state illustration: little hall of desks under a warm lamp. */
+function ChatIllustration() {
+  return (
+    <svg viewBox="0 0 320 170" className="w-full max-w-[330px] mx-auto" aria-hidden>
+      <defs>
+        <linearGradient id="chat-illu-floor" x1="0" y1="0" x2="0" y2="1">
+          <stop offset="0%" stopColor="#e7f4ee" /><stop offset="100%" stopColor="#cfe7da" />
+        </linearGradient>
+        <radialGradient id="chat-illu-lamp" cx="50%" cy="40%" r="60%">
+          <stop offset="0%" stopColor="#fde68a" /><stop offset="100%" stopColor="#f59e0b" />
+        </radialGradient>
+      </defs>
+      <ellipse cx="160" cy="148" rx="128" ry="16" fill="url(#chat-illu-floor)" />
+      <circle cx="160" cy="52" r="46" fill="#f59e0b" opacity=".14" className="sparkle-pop" />
+      <path d="M160 8 v18" stroke="#0b3d2e" strokeWidth="3" strokeLinecap="round" />
+      <path d="M136 46 L160 24 L184 46 Z" fill="#0b3d2e" />
+      <circle cx="160" cy="50" r="9" fill="url(#chat-illu-lamp)" />
+      {/* board */}
+      <rect x="118" y="66" width="84" height="34" rx="7" fill="#0b3d2e" />
+      <path d="M130 78 h44 M130 88 h30" stroke="#bfe6d4" strokeWidth="3.4" strokeLinecap="round" opacity=".85" />
+      {/* desks */}
+      {[52, 112, 172, 232].map((x, i) => (
+        <g key={x}>
+          <rect x={x} y={118 + (i % 2) * 8} width="40" height="9" rx="4" fill={i % 2 ? '#d97706' : '#0e7a5f'} />
+          <rect x={x + 5} y={127 + (i % 2) * 8} width="5" height="15" rx="2" fill="#8a6a4a" />
+          <rect x={x + 30} y={127 + (i % 2) * 8} width="5" height="15" rx="2" fill="#8a6a4a" />
+          <rect x={x + 11} y={108 + (i % 2) * 8} width="18" height="12" rx="2.5" fill="#fffdf8" stroke="#d9c9a8" transform={`rotate(${i % 2 ? 5 : -5} ${x + 20} ${114 + (i % 2) * 8})`} />
+        </g>
+      ))}
+      {/* floating books */}
+      <g className="floaty">
+        <rect x="34" y="52" width="26" height="34" rx="4" fill="#e07856" transform="rotate(-12 47 69)" />
+        <rect x="40" y="58" width="14" height="3" rx="1.5" fill="#fff" opacity=".8" transform="rotate(-12 47 69)" />
+      </g>
+      <g className="floaty-slow">
+        <rect x="262" y="46" width="26" height="34" rx="4" fill="#14a37c" transform="rotate(11 275 63)" />
+        <rect x="268" y="52" width="14" height="3" rx="1.5" fill="#fff" opacity=".8" transform="rotate(11 275 63)" />
+      </g>
+      <path className="sparkle-pop" d="M96 34 l1.8 4.6 4.6 1.8 -4.6 1.8 L96 47 l-1.8 -4.6 -4.6 -1.8 4.6 -1.8 Z" fill="#f59e0b" />
+      <path className="sparkle-pop" style={{ animationDelay: '.9s' }} d="M228 26 l1.5 3.8 3.8 1.5 -3.8 1.5 L228 37 l-1.5 -3.8 -3.8 -1.5 3.8 -1.5 Z" fill="#14a37c" />
+    </svg>
+  );
+}
+
 function Chat({ s }: { s: HallState }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
+  const [attachment, setAttachment] = useState<PreparedAttachment | null>(null);
+  const [reading, setReading] = useState(false);
+  const [drag, setDrag] = useState(false);
+  const [importOffer, setImportOffer] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
+  const [preview, setPreview] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
   const endRef = useRef<HTMLDivElement>(null);
+  const fileRef = useRef<HTMLInputElement>(null);
   const st = deriveStats(s);
-  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [s.chat.length, busy]);
-  async function send(text?: string) {
-    const msg = (text ?? input).trim();
-    if (!msg || busy) return;
-    setInput(''); setBusy(true);
-    update((d) => { d.chat.push({ id: uid('m'), role: 'user', text: msg, at: new Date().toISOString() }); d.chat = d.chat.slice(-120); });
+  useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [s.chat.length, busy, importOffer]);
+
+  async function onFile(f: File) {
+    setReading(true);
     try {
-      const r = await chat(msg);
+      const prepared = await prepareAttachment(f);
+      setAttachment(prepared);
+      toast(prepared.kind === 'image' ? 'Picture attached — ask me anything about it' : `Attached ${prepared.name}`);
+    } catch (e: any) {
+      toast(e?.message || 'Could not read that file');
+    } finally { setReading(false); }
+  }
+
+  async function send(text?: string) {
+    const att = text === undefined ? attachment : null;
+    const msg = (text ?? input).trim();
+    if ((!msg && !att) || busy) return;
+    setInput(''); setAttachment(null); setBusy(true);
+    const displayText = msg || (att?.kind === 'image' ? 'Please read this picture' : `Please read ${att?.name}`);
+    update((d) => {
+      d.chat.push({
+        id: uid('m'), role: 'user', text: displayText, at: new Date().toISOString(),
+        ...(att ? {
+          attachment: {
+            name: att.name, kind: att.kind,
+            ...(att.image ? { thumb: att.image.thumb } : {}),
+            ...(att.data ? { summary: att.data.summary } : {}),
+          },
+        } : {}),
+      });
+      d.chat = d.chat.slice(-120);
+    });
+    try {
+      const r = await chat(msg, att ? {
+        fileName: att.name,
+        ...(att.image ? { image: { base64: att.image.base64, mime: att.image.mime } } : {}),
+        ...(att.data ? { dataContext: att.data.context } : {}),
+      } : undefined);
       update((d) => { d.chat.push({ id: uid('m'), role: 'bot', text: r.reply, at: new Date().toISOString() }); d.chat = d.chat.slice(-120); });
+      if (att?.data?.plan) setImportOffer({ plan: att.data.plan, fileName: att.name });
     } finally { setBusy(false); }
   }
-  const chips = ['How many students are there?', 'How many Non-AC seats?', 'How much fee was collected today?',
-    'Who has pending fees?', 'Send the report', 'Draft a notice for tomorrow morning shift about maintaining silence'];
+
+  const chips: { label: string; icon: any }[] = [
+    { label: 'How many students are there?', icon: Users },
+    { label: 'How many Non-AC seats?', icon: Armchair },
+    { label: 'How much fee was collected today?', icon: IndianRupee },
+    { label: 'Who has pending fees?', icon: Clock },
+    { label: 'Send the report', icon: ClipboardList },
+    { label: 'Draft a notice for tomorrow morning shift about maintaining silence', icon: Megaphone },
+  ];
   return (
-    <div className="flex flex-col h-[calc(100dvh-215px)] lg:h-[calc(100dvh-72px)] min-h-[440px]">
-      <div className="hero-grad rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
-        <div className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
-        <div className="relative floaty"><DeepuuAvatar size={50} /></div>
+    <div className="flex flex-col h-[calc(100dvh-215px)] lg:h-[calc(100dvh-72px)] min-h-[440px]"
+      onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+      onDragLeave={() => setDrag(false)}
+      onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
+      <div className="hero-grad hero-anim rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
+        <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
+        <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-emerald-300/25" />
+        <div className="relative"><DeepuuAvatar size={54} bob /></div>
         <div className="relative flex-1 min-w-0">
           <div className="font-display font-bold text-[22px] leading-none">deepuu</div>
           <div className="text-xs text-emerald-100 flex items-center gap-1.5 mt-1">
             <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
-            Your study hall assistant · online
+            Your study hall assistant · online · reads pictures &amp; files
           </div>
         </div>
         <span className="relative hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div className="flex-1 overflow-y-auto space-y-3.5 pr-1 pb-2 min-h-0">
+      <div className={`chat-bg flex-1 overflow-y-auto space-y-3.5 pr-1 pb-2 min-h-0 rounded-[26px] px-2.5 sm:px-4 pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
         {s.chat.length === 0 && (
-          <div className="card p-5 sm:p-6 rise max-w-xl">
-            <div className="flex items-center gap-3 mb-2">
-              <DeepuuAvatar size={38} />
-              <div className="font-display font-bold text-lg text-pine-900">
-                Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
+          <div className="card p-5 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
+            <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
+            <div className="relative">
+              <ChatIllustration />
+              <div className="flex items-center justify-center gap-2.5 mt-1">
+                <DeepuuAvatar size={36} bob />
+                <div className="font-display font-bold text-lg text-pine-900">
+                  Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
+                </div>
               </div>
+              <p className="text-sm text-slate-700 leading-relaxed mt-2">
+                Ask me about students, fees or attendance — or tell me an admission, fee, repair, waitlist
+                or expense and I will record it for you. I can draft notices too.
+              </p>
+              <p className="text-sm text-slate-700 leading-relaxed mt-2">
+                You can also <b>attach a picture or file</b> with the paperclip below — a fee receipt,
+                seating photo, Excel sheet or list — and I will read it for you.
+              </p>
             </div>
-            <p className="text-sm text-slate-700 leading-relaxed">
-              Ask me about students, fees or attendance — or tell me an admission, fee, repair, waitlist
-              or expense and I will record it for you. I can draft notices too.
-            </p>
           </div>
         )}
         {s.chat.map((m) => (
-          <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'} rise`}>
-            {m.role === 'bot' && <DeepuuAvatar size={32} />}
+          <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
+            {m.role === 'bot' && <DeepuuAvatar size={34} />}
             <div className={`max-w-[86%] sm:max-w-[68%] px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
               m.role === 'user'
                 ? 'text-white rounded-[22px] rounded-br-md depth'
                 : 'glass-layer rounded-[22px] rounded-bl-md text-slate-800'}`}
               style={m.role === 'user' ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+              {m.attachment?.thumb && (
+                <img src={m.attachment.thumb} alt={m.attachment.name}
+                  className="rounded-2xl mb-2 max-h-52 w-auto border border-white/30 shadow-soft" />
+              )}
+              {m.attachment && !m.attachment.thumb && (
+                <div className={`flex items-center gap-2.5 rounded-2xl px-3 py-2.5 mb-2 ${m.role === 'user' ? 'bg-white/15' : 'bg-pine-50'}`}>
+                  <FileSpreadsheet className="w-5 h-5 shrink-0 text-gold-300" />
+                  <span className="min-w-0">
+                    <span className="block font-bold truncate">{m.attachment.name}</span>
+                    {m.attachment.summary && <span className="block text-[11px] opacity-85">{m.attachment.summary}</span>}
+                  </span>
+                </div>
+              )}
               {m.text}
               <div className={`text-[10px] mt-1.5 ${m.role === 'user' ? 'text-emerald-100/75 text-right' : 'text-slate-400'}`}>
                 {new Date(m.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}
@@ -1323,12 +1487,38 @@ function Chat({ s }: { s: HallState }) {
                 </button>
               )}
             </div>
+            {m.role === 'user' && (
+              <div className="avatar w-[34px] h-[34px] !rounded-full text-[13px] shrink-0"
+                style={{ background: avatarGrad(s.userName || 'You') }} aria-hidden>
+                {(s.userName || 'Y').charAt(0).toUpperCase()}
+              </div>
+            )}
           </div>
         ))}
+        {importOffer && (
+          <div className="flex items-end gap-2 msg-in-l">
+            <DeepuuAvatar size={34} />
+            <div className="glass-layer rounded-[22px] rounded-bl-md px-4 py-3.5 max-w-[86%] sm:max-w-[68%]">
+              <div className="flex items-center gap-2 font-bold text-pine-900 text-sm">
+                <FileSpreadsheet className="w-[18px] h-[18px] text-pine-600" />
+                This looks like seating data
+              </div>
+              <p className="text-[13px] text-slate-700 mt-1">
+                {importOffer.fileName} — {planSummary(importOffer.plan)}. Nothing changes until you review and confirm.
+              </p>
+              <div className="flex flex-wrap gap-2 mt-3">
+                <button className="btn-primary btn-shine !min-h-[42px]" onClick={() => { setPreview(importOffer); setImportOffer(null); }}>
+                  <Upload className="w-4 h-4" /> Import these seats
+                </button>
+                <button className="btn-ghost !min-h-[42px]" onClick={() => setImportOffer(null)}>Not now</button>
+              </div>
+            </div>
+          </div>
+        )}
         {busy && (
-          <div className="flex items-end gap-2 rise">
-            <DeepuuAvatar size={32} />
-            <span className="glass-layer rounded-[22px] rounded-bl-md px-4 py-3.5 flex items-center gap-1.5" aria-label="deepuu is typing">
+          <div className="flex items-end gap-2 msg-in-l">
+            <DeepuuAvatar size={34} bob />
+            <span className="glass-layer typing-bubble rounded-[22px] rounded-bl-md px-4 py-3.5 flex items-center gap-1.5" aria-label="deepuu is typing">
               <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </span>
           </div>
@@ -1336,20 +1526,58 @@ function Chat({ s }: { s: HallState }) {
         <div ref={endRef} />
       </div>
       <div className="flex gap-2 overflow-x-auto no-scrollbar py-2.5 shrink-0 -mx-1 px-1">
-        {chips.map((c) => (
-          <button key={c} className="chip !min-h-[40px] shadow-soft" onClick={() => send(c)}>
-            <Sparkles className="w-3.5 h-3.5 text-gold-600 shrink-0" /> {c}
+        {chips.map((c, i) => (
+          <button key={c.label} className="chip chip-in !min-h-[40px] shadow-soft" style={{ animationDelay: `${i * 60}ms` }}
+            onClick={() => send(c.label)}>
+            <c.icon className="w-3.5 h-3.5 text-gold-600 shrink-0" /> {c.label}
           </button>
         ))}
       </div>
-      <form className="flex gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input className="input !rounded-full !min-h-[54px] !px-5 shadow-soft" placeholder="Message deepuu…"
+      {attachment && (
+        <div className="attach-pop shrink-0 mb-2.5 glass-layer rounded-[20px] p-2.5 flex items-center gap-3">
+          {attachment.image ? (
+            <img src={attachment.image.thumb} alt={attachment.name} className="w-14 h-14 rounded-2xl object-cover border border-pine-800/10" />
+          ) : (
+            <div className="icon-badge w-14 h-14 !rounded-2xl" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+              <FileSpreadsheet className="w-6 h-6" />
+            </div>
+          )}
+          <div className="flex-1 min-w-0">
+            <div className="font-bold text-sm text-pine-900 truncate flex items-center gap-1.5">
+              {attachment.kind === 'image' ? <ImageIcon className="w-4 h-4 text-pine-600 shrink-0" /> : <FileText className="w-4 h-4 text-pine-600 shrink-0" />}
+              {attachment.name}
+            </div>
+            <div className="text-xs text-slate-600">
+              {attachment.kind === 'image'
+                ? 'deepuu will read this picture'
+                : attachment.data?.summary}
+              {attachment.data?.plan ? ' · import preview will be offered' : ''}
+            </div>
+          </div>
+          <button className="btn-ghost !min-h-[40px] !p-0 w-10 h-10 !rounded-full shrink-0" aria-label="Remove attachment"
+            onClick={() => setAttachment(null)}>
+            <X className="w-[18px] h-[18px]" />
+          </button>
+        </div>
+      )}
+      <form className="flex gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+        <input ref={fileRef} type="file" className="hidden"
+          accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
+          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
+        <button type="button" aria-label="Attach a picture or file"
+          className="btn-ghost !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-soft hover-lift"
+          disabled={busy || reading} onClick={() => fileRef.current?.click()}>
+          <Paperclip className={`w-5 h-5 ${reading ? 'animate-pulse' : ''}`} />
+        </button>
+        <input className="input !rounded-full !min-h-[54px] !px-5 shadow-soft"
+          placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
           value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu" />
-        <button className="btn-primary !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-orb"
-          disabled={busy} aria-label="Send message">
+        <button className="btn-primary btn-shine !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-orb"
+          disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
         </button>
       </form>
+      {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
     </div>
   );
 }
@@ -1387,7 +1615,7 @@ function Reports({ s }: { s: HallState }) {
           </div>
         )} />
       {due && date === todayStr() && (
-        <div className="rounded-[26px] p-5 sm:p-6 text-white hero-grad depth rise relative overflow-hidden">
+        <div className="rounded-[26px] p-5 sm:p-6 text-white hero-grad hero-anim depth rise relative overflow-hidden">
           <div className="orb w-44 h-44 -right-10 -top-20 bg-gold-400/40 floaty-slow" />
           <div className="relative flex items-center gap-4">
             <div className="icon-badge w-12 h-12 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
@@ -1430,7 +1658,7 @@ function Reports({ s }: { s: HallState }) {
           </div>
         </div>
       </div>
-      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+      <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
         <div className="card p-5 sm:p-6 rise">
           <CardHead icon={History} title="Report history" sub="Every day, on record" />
           {s.reports.length === 0
@@ -1517,7 +1745,7 @@ function Repairs({ s }: { s: HallState }) {
             text="When something needs fixing, log it here or tell deepuu — it will stay on this list until you resolve it." />
         </div>
       ) : (
-        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
+        <div className="stagger grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
           {s.repairs.map((r, i) => (
             <div key={r.id} className={`card tilt rise p-5 overflow-hidden ${r.status === 'RESOLVED' ? 'opacity-65' : ''}`}
               style={{ animationDelay: `${Math.min(i, 9) * 55}ms` }}>
@@ -1578,7 +1806,7 @@ function Ops({ s }: { s: HallState }) {
       <PageTitle eyebrow="Queue & costs" title="Waitlist & Expenses"
         sub={`${st.waitlistCount} waiting · this month net ${inr(st.monthNet)}`} />
       {/* P&L hero */}
-      <div className="hero-grad rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
+      <div className="hero-grad hero-anim rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
         <div className="orb w-52 h-52 -right-12 -top-20 bg-gold-400/35 floaty-slow" />
         <div className="relative flex flex-wrap items-end justify-between gap-5">
           <div>
@@ -1969,6 +2197,7 @@ export default function App() {
   const [more, setMore] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [reportBanner, setReportBanner] = useState(false);
+  const [sync, setSync] = useState<SyncStatus>({ state: 'syncing', at: null, version: 0 });
   const notifiedRef = useRef('');
   const toastTimer = useRef<number | undefined>(undefined);
   toastFn = (m: string) => {
@@ -1994,6 +2223,12 @@ export default function App() {
       });
     return () => { live = false; };
   }, []);
+
+  // Multi-device live sync while unlocked (5s poll + push on change)
+  useEffect(() => {
+    if (!unlocked) return;
+    return startSync(setSync);
+  }, [unlocked]);
 
   // Daily report reminder: check every 30s + on open
   useEffect(() => {
@@ -2048,9 +2283,9 @@ export default function App() {
     <div className="min-h-dvh lg:flex">
       {/* desktop sidebar */}
       <aside className="hidden lg:block w-[278px] shrink-0 sticky top-0 h-dvh p-3.5 pr-0">
-        <div className="hero-grad h-full rounded-[30px] text-white flex flex-col p-5 relative overflow-hidden depth">
-          <div className="orb w-52 h-52 -right-20 -top-20 bg-gold-400/30" />
-          <div className="orb w-44 h-44 -left-20 bottom-24 bg-emerald-300/20" />
+        <div className="hero-grad hero-anim h-full rounded-[30px] text-white flex flex-col p-5 relative overflow-hidden depth">
+          <div className="orb orb-drift w-52 h-52 -right-20 -top-20 bg-gold-400/30" />
+          <div className="orb orb-drift-slow w-44 h-44 -left-20 bottom-24 bg-emerald-300/20" />
           <div className="relative flex items-center gap-3">
             <LogoMark size={48} orb />
             <div className="min-w-0">
@@ -2065,7 +2300,7 @@ export default function App() {
                 <button key={n.id} onClick={() => go(n.id)} aria-current={active ? 'page' : undefined}
                   className={`relative w-full flex items-center gap-3 pl-4 pr-3 py-[11px] rounded-2xl text-sm font-semibold text-left transition-all duration-200
                     ${active ? 'bg-white/15 text-white shadow-[inset_0_1px_0_rgba(255,255,255,.25)]' : 'text-emerald-50/75 hover:bg-white/10 hover:text-white hover:translate-x-0.5'}`}>
-                  {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[4px] h-6 rounded-full bg-gradient-to-b from-gold-300 to-gold-500 shadow-glow" />}
+                  {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[4px] h-6 rounded-full bg-gradient-to-b from-gold-300 to-gold-500 shadow-glow nav-indicator" />}
                   <n.icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-gold-300' : ''}`} />
                   <span className="flex-1 truncate">{n.label}</span>
                   {badge(n.id) > 0 && (
@@ -2076,7 +2311,13 @@ export default function App() {
               );
             })}
           </nav>
-          <button onClick={() => go('seating')} className="relative mt-4 glass-dark rounded-[22px] p-4 flex items-center gap-3.5 text-left tilt">
+          <div className="relative mt-4 flex items-center gap-2 text-[11.5px] font-semibold text-emerald-100/85 px-1" role="status" aria-label="Sync status">
+            <span className={`w-2 h-2 rounded-full shrink-0 ${sync.state === 'synced' ? 'bg-emerald-300 online-dot' : sync.state === 'syncing' ? 'bg-gold-300 animate-pulse' : 'bg-rose-400'}`} />
+            {sync.state === 'synced'
+              ? `Synced${sync.at ? ` · ${new Date(sync.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit', second: '2-digit' })}` : ''}`
+              : sync.state === 'syncing' ? 'Syncing…' : sync.state === 'offline' ? 'Offline — will sync when back' : 'Sync retrying…'}
+          </div>
+          <button onClick={() => go('seating')} className="relative mt-3 glass-dark rounded-[22px] p-4 flex items-center gap-3.5 text-left tilt">
             <Donut pct={pct} label="full" size={64} dark />
             <span>
               <span className="block font-display font-bold text-[15px] leading-tight">Hall occupancy</span>
@@ -2099,6 +2340,10 @@ export default function App() {
                 <span className="pill pill-green !normal-case !tracking-normal !text-[10.5px]">{st.totalStudents} students</span>
                 <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px]">{st.empty} empty</span>
                 <span className="pill pill-amber !normal-case !tracking-normal !text-[10.5px]">{inr(st.todayFees.total)} today</span>
+                <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px] flex items-center gap-1" role="status" aria-label="Sync status">
+                  <span className={`w-1.5 h-1.5 rounded-full ${sync.state === 'synced' ? 'bg-emerald-500 online-dot' : sync.state === 'syncing' ? 'bg-gold-500 animate-pulse' : 'bg-rose-500'}`} />
+                  {sync.state === 'synced' ? 'Synced' : sync.state === 'syncing' ? 'Syncing' : 'Offline'}
+                </span>
               </div>
             </div>
             <button aria-label={reportBanner ? 'Daily report is ready' : 'Reports'} onClick={() => go('reports')}
@@ -2112,7 +2357,7 @@ export default function App() {
         <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-36 lg:pb-10">
           {reportBanner && tab !== 'reports' && (
             <button onClick={() => go('reports')}
-              className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad depth rise flex items-center gap-3.5 relative overflow-hidden">
+              className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">
               <span className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/40" />
               <span className="relative icon-badge w-11 h-11 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
                 <AlarmClock className="w-[22px] h-[22px]" />
@@ -2163,7 +2408,7 @@ export default function App() {
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
             className="flex flex-col items-center justify-end gap-0.5 min-h-[52px] text-[10px] font-extrabold text-pine-900">
             <span className={`-mt-8 w-[58px] h-[58px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
-              ${tab === 'chat' ? 'scale-105' : ''}`}
+              ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
               style={{ background: 'linear-gradient(145deg,#fbbf24,#e07856 52%,#0e7a5f 130%)' }}>
               <MessageCircle className="w-6 h-6" />
             </span>
@@ -2184,7 +2429,7 @@ export default function App() {
       </nav>
       {more && (
         <Sheet title="All sections" sub="Everything in your hall, one tap away." onClose={() => setMore(false)}>
-          <div className="grid grid-cols-3 gap-2.5">
+          <div className="stagger grid grid-cols-3 gap-2.5">
             {NAV.map((n) => (
               <button key={n.id} onClick={() => go(n.id)}
                 className={`relative rounded-[20px] p-3.5 min-h-[84px] flex flex-col items-center justify-center gap-2 text-[11px] font-bold text-center border transition-all
@@ -2206,7 +2451,7 @@ export default function App() {
       {toastMsg && (
         <div className="fixed left-1/2 bottom-[112px] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
           <div className="glass-dark text-white text-sm font-semibold pl-4 pr-5 py-3.5 rounded-full flex items-center gap-2.5">
-            <span className="icon-badge w-6 h-6 !rounded-full shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
+            <span className="icon-badge check-pop w-6 h-6 !rounded-full shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
               <Check className="w-3.5 h-3.5" />
             </span>
             <span className="leading-snug">{toastMsg}</span>

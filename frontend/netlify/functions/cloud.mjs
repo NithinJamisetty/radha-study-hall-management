@@ -30,6 +30,40 @@ export default async (req) => {
   const path = url.pathname;
 
   try {
+    /* ---- multi-device live sync: one versioned state document ---- */
+    if (path.endsWith('/sync') && (method === 'GET' || method === 'PUT')) {
+      const isEmpty = (s) => !s || typeof s !== 'object' ||
+        (!(s.seats || []).some((x) => x?.student || x?.student2) &&
+          !(s.fees || []).length && !(s.repairs || []).length &&
+          !(s.waitlist || []).length && !(s.expenses || []).length &&
+          !(s.memories || []).length && !s.userName);
+      const doc = await readCloudDoc('sync_state_v1', null);
+      if (method === 'GET') {
+        if (!doc) return jsonRes(404, { ok: false, error: 'no_sync_doc' });
+        return jsonRes(200, { ok: true, doc });
+      }
+      const body = await req.json().catch(() => null);
+      if (!body || !body.state || !Array.isArray(body.state.seats)) {
+        return jsonRes(400, { error: 'Expected { baseVersion, deviceId, state }.' });
+      }
+      const baseVersion = Number(body.baseVersion) || 0;
+      if (doc && baseVersion !== doc.version) {
+        return jsonRes(409, { ok: false, error: 'version_conflict', doc });
+      }
+      if (doc && isEmpty(body.state) && !isEmpty(doc.state)) {
+        // an empty new device must never wipe the hall's data
+        return jsonRes(409, { ok: false, error: 'empty_guard', doc });
+      }
+      const next = {
+        version: (doc?.version || 0) + 1,
+        updatedAt: new Date().toISOString(),
+        deviceId: String(body.deviceId || 'unknown').slice(0, 64),
+        state: body.state,
+      };
+      await writeCloudDoc('sync_state_v1', next);
+      return jsonRes(200, { ok: true, version: next.version, updatedAt: next.updatedAt });
+    }
+
     if (method === 'GET' && path.endsWith('/health')) {
       return jsonRes(200, { ok: true, engine: getStorageBackendName(), user });
     }

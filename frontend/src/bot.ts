@@ -21,6 +21,14 @@ export interface BotReply {
   changed: boolean;
 }
 
+export interface ChatAttachment {
+  fileName: string;
+  /** image payload (base64, no data: prefix) for Gemini multimodal */
+  image?: { base64: string; mime: string };
+  /** parsed data-file contents as text context */
+  dataContext?: string;
+}
+
 const clean = (t: string) => t.replace(/\*\*/g, '').replace(/\*/g, '').trim();
 const name = (s: HallState) => (s.userName ? ` ${s.userName}` : '');
 const inr = (n: number) => `₹${n.toLocaleString('en-IN')}`;
@@ -161,7 +169,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Capabilities
   if (/(what can you do|em cheyagalaru|emi cheyagalaru|help)/.test(lower)) {
     return {
-      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data\n• Record admissions, fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
+      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data\n• Record admissions, fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Read pictures and files you attach here — a fee receipt, seating photo, Excel sheet or list — and answer about them\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
       changed: false,
     };
   }
@@ -407,22 +415,36 @@ function systemPrompt(s: HallState): string {
 }
 
 /** Full chat entry: local first, Gemini for the rest, honest fallback. */
-export async function chat(rawText: string): Promise<BotReply> {
-  const local = handleLocally(rawText);
-  if (local) return { ...local, reply: clean(local.reply) };
+export async function chat(rawText: string, attachment?: ChatAttachment): Promise<BotReply> {
+  const hasAttachment = Boolean(attachment?.image || attachment?.dataContext);
+  if (!hasAttachment) {
+    const local = handleLocally(rawText);
+    if (local) return { ...local, reply: clean(local.reply) };
+  } else {
+    learnNameFrom(rawText);
+  }
 
   const s = getState();
+  const question = rawText.trim() || (attachment?.image
+    ? 'Please read this image carefully and tell me what it shows. If it is a fee receipt, seating chart, notice or list, pull out the names, amounts, dates and seat numbers.'
+    : 'Please read the attached file and summarise what it contains. Point out anything important for the study hall.');
+  const message = attachment?.dataContext
+    ? `${question}\n\n--- Attached data (${attachment.fileName}) ---\n${attachment.dataContext}`
+    : question;
   try {
     const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 20000);
+    const timeout = setTimeout(() => controller.abort(), 30000);
     const res = await fetch('/.netlify/functions/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
       credentials: 'include',
       body: JSON.stringify({
-        system: systemPrompt(s),
+        system: systemPrompt(s) + (hasAttachment
+          ? '\nThe user attached a file. Read it carefully and answer from its actual contents. Never invent details that are not in the attachment. If it looks like seating or fee data, summarise the key rows and totals. You still cannot change records yourself; if the app offers an import button, tell the user to review the preview and confirm.'
+          : ''),
         history: s.chat.slice(-12).map((m) => ({ role: m.role === 'user' ? 'user' : 'assistant', text: m.text })),
-        message: rawText.trim(),
+        message,
+        ...(attachment?.image ? { image: attachment.image } : {}),
       }),
       signal: controller.signal,
     });
@@ -433,6 +455,18 @@ export async function chat(rawText: string): Promise<BotReply> {
     }
   } catch { /* fall through */ }
 
+  if (attachment?.image) {
+    return {
+      reply: `I received your picture${name(s)}, but reading images needs my AI brain, and I could not reach it just now 🙈 Please check the internet and try again in a moment — I will read it properly then. Nothing was changed.`,
+      changed: false,
+    };
+  }
+  if (attachment?.dataContext) {
+    return {
+      reply: `I received ${attachment.fileName}${name(s)} and parsed it, but my AI brain is unreachable right now, so I cannot summarise it yet 🙈 Try again in a moment. If it is seating data, you can still use the import preview button below — nothing changes until you confirm.`,
+      changed: false,
+    };
+  }
   return {
     reply: `I understand${name(s)}, but I don't have a good answer for that right now 🙈 Ask me about students, fees or attendance, or tell me an admission, fee or repair update and I'll record it.`,
     changed: false,

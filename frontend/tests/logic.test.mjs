@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth, excel } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel, attach, sync } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -632,5 +632,176 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     assert.equal(JSON.parse(backing.get('radha_vault_cfg_v1')).setupCompleted, true);
   });
 }
+
+// 15. Chat attachments: classify, image payload, data context, import offer
+check('attachment classify: image/sheet/text/unsupported', () => {
+  assert.equal(attach.classifyFile('receipt.jpg', 'image/jpeg'), 'image');
+  assert.equal(attach.classifyFile('seating.xlsx', ''), 'sheet');
+  assert.equal(attach.classifyFile('list.csv', 'text/csv'), 'sheet');
+  assert.equal(attach.classifyFile('notes.md', ''), 'text');
+  assert.equal(attach.classifyFile('app.exe', ''), 'unsupported');
+});
+check('image payload validation + Gemini part shaping', () => {
+  const tiny = Buffer.from([0xff, 0xd8, 0xff, 0xd9]).toString('base64');
+  assert.equal(attach.validateImagePayload(tiny, 'image/jpeg'), null);
+  assert.match(attach.validateImagePayload(tiny, 'image/tiff'), /Only JPEG/);
+  assert.match(attach.validateImagePayload('!!!not-base64!!!', 'image/png'), /base64/);
+  const huge = 'A'.repeat(Math.ceil((attach.MAX_IMAGE_BYTES + 10) * 4 / 3));
+  assert.match(attach.validateImagePayload(huge, 'image/jpeg'), /too large/);
+  assert.deepEqual(attach.imagePart(tiny, 'image/jpeg'),
+    { inlineData: { mimeType: 'image/jpeg', data: tiny } });
+});
+{
+  const ai = await import('../netlify/functions/ai.mjs');
+  check('ai function: image validation + multimodal contents', () => {
+    const tiny = Buffer.from([1, 2, 3]).toString('base64');
+    assert.equal(ai.validateImage({ base64: tiny, mime: 'image/png' }), null);
+    assert.equal(ai.validateImage({ base64: tiny, mime: 'application/pdf' }), 'bad_image_type');
+    assert.equal(ai.validateImage({ base64: '***', mime: 'image/png' }), 'bad_image');
+    const contents = ai.buildContents({
+      history: [{ role: 'assistant', text: 'hi' }],
+      message: 'read this receipt',
+      image: { base64: tiny, mime: 'image/png' },
+    });
+    assert.equal(contents[0].role, 'model');
+    assert.equal(contents[1].parts[0].text, 'read this receipt');
+    assert.deepEqual(contents[1].parts[1], { inlineData: { mimeType: 'image/png', data: tiny } });
+    const textOnly = ai.buildContents({ message: 'hello' });
+    assert.equal(textOnly[0].parts.length, 1);
+  });
+}
+check('data attachment: csv context + seating import detection', () => {
+  store.__resetStore(); store.getState();
+  const grid = excel.parseCsvGrid('Seat,Name,Fee,Fee Status\nAC-10,Meena,1500,PAID\nNA-03,Arun,1000,PENDING\n');
+  const { context, rows, columns } = attach.gridContext('seats.csv', grid);
+  assert.equal(rows, 2);
+  assert.deepEqual(columns, ['Seat', 'Name', 'Fee', 'Fee Status']);
+  assert.match(context, /AC-10 \| Meena/);
+  const plan = attach.detectSeatingPlan(grid);
+  assert.ok(plan, 'seating plan detected');
+  assert.equal(plan.counts.assign, 2);
+  assert.match(attach.planSummary(plan), /2 new/);
+  // detection never applies anything
+  assert.equal(store.findSeat(store.getState(), 'AC-10').student, null);
+  const notSeating = attach.detectSeatingPlan(excel.parseCsvGrid('Fruit,Price\nMango,100\n'));
+  assert.equal(notSeating, null);
+  const txt = attach.textContext('notes.txt', 'line one\nline two');
+  assert.equal(txt.rows, 2);
+  assert.match(txt.context, /line one/);
+});
+{
+  // xlsx attachment path: parse + detect
+  const bytes = excel.buildXlsxBytes([{ name: 'Seating', rows: [
+    excel.TEMPLATE_HEADERS,
+    ['AC-20', 'AC', 1, 'Divya', '', 1500, 'PAID', '', '', 'full', ''],
+  ] }]);
+  const grid = await excel.parseXlsxGrid(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.byteLength));
+  check('xlsx attachment: parsed and seating plan detected', () => {
+    const plan = attach.detectSeatingPlan(grid);
+    assert.ok(plan);
+    assert.equal(plan.counts.assign, 1);
+    assert.equal(plan.rows[0].student.name, 'Divya');
+  });
+}
+
+// 16. Multi-device sync merge
+{
+  const base = () => { store.__resetStore(); return JSON.parse(JSON.stringify(store.getState())); };
+  const student = (name) => ({ name, feeAmount: 1500, feeStatus: 'PAID', joinedDate: '2026-12-01', expiryDate: '2027-01-01' });
+  const T1 = '2026-12-31T10:00:00.000Z', T2 = '2026-12-31T10:01:00.000Z', T3 = '2026-12-31T10:02:00.000Z';
+
+  check('sync merge: two devices edit different seats, both survive', () => {
+    const a = base(), b = base();
+    a.seats.find((x) => x.code === 'AC-01').student = student('Kavya');
+    a.seats.find((x) => x.code === 'AC-01').updatedAt = T1;
+    b.seats.find((x) => x.code === 'NA-05').student = student('Ravi');
+    b.seats.find((x) => x.code === 'NA-05').updatedAt = T1;
+    a.fees.push({ id: 'fee-a', date: '2026-12-31', studentName: 'Kavya', amount: 1500, updatedAt: T1 });
+    b.fees.push({ id: 'fee-b', date: '2026-12-31', studentName: 'Ravi', amount: 1000, updatedAt: T1 });
+    const m = sync.mergeStates(a, b);
+    assert.equal(m.seats.find((x) => x.code === 'AC-01').student.name, 'Kavya');
+    assert.equal(m.seats.find((x) => x.code === 'NA-05').student.name, 'Ravi');
+    assert.equal(m.fees.length, 2); // no fee record lost
+  });
+
+  check('sync merge: same seat conflict, newest wins', () => {
+    const a = base(), b = base();
+    const sa = a.seats.find((x) => x.code === 'AC-01');
+    sa.student = student('Old Name'); sa.updatedAt = T1;
+    const sb = b.seats.find((x) => x.code === 'AC-01');
+    sb.student = student('New Name'); sb.updatedAt = T2;
+    assert.equal(sync.mergeStates(a, b).seats.find((x) => x.code === 'AC-01').student.name, 'New Name');
+    assert.equal(sync.mergeStates(b, a).seats.find((x) => x.code === 'AC-01').student.name, 'New Name');
+    // vacate (newer, empty) also wins over older occupant
+    const c = base();
+    const sc = c.seats.find((x) => x.code === 'AC-01');
+    sc.student = null; sc.updatedAt = T3;
+    assert.equal(sync.mergeStates(b, c).seats.find((x) => x.code === 'AC-01').student, null);
+  });
+
+  check('sync merge: empty device never wipes non-empty data', () => {
+    const empty = base(), full = base();
+    full.seats.find((x) => x.code === 'AC-01').student = student('Kavya');
+    full.seats.find((x) => x.code === 'AC-01').updatedAt = T1;
+    full.fees.push({ id: 'fee-1', date: '2026-12-31', studentName: 'Kavya', amount: 1500, updatedAt: T1 });
+    assert.equal(sync.isEmptyState(empty), true);
+    assert.equal(sync.isEmptyState(full), false);
+    const m = sync.mergeStates(empty, full);
+    assert.equal(m.seats.find((x) => x.code === 'AC-01').student.name, 'Kavya');
+    assert.equal(m.fees.length, 1);
+  });
+
+  check('sync merge: deletion tombstone wins, later edit survives', () => {
+    const a = base(), b = base();
+    const rec = { id: 'rep-1', title: 'Fan', detail: 'noise', location: 'AC-01', status: 'OPEN', createdAt: T1, updatedAt: T1 };
+    a.repairs.push({ ...rec });
+    b.tombstones = [{ collection: 'repairs', id: 'rep-1', at: T2 }];
+    assert.equal(sync.mergeStates(a, b).repairs.length, 0);
+    const c = base();
+    c.repairs.push({ ...rec, status: 'RESOLVED', updatedAt: T3 });
+    const m = sync.mergeStates(c, b);
+    assert.equal(m.repairs.length, 1);
+    assert.equal(m.repairs[0].status, 'RESOLVED');
+  });
+
+  check('sync merge: chat, name and settings merge sensibly', () => {
+    const a = base(), b = base();
+    a.chat.push({ id: 'm1', role: 'user', text: 'hi', at: T1 });
+    b.chat.push({ id: 'm2', role: 'bot', text: 'hello', at: T2 });
+    b.userName = 'Deepthi'; b.userNameUpdatedAt = T1;
+    a.settings = { ...a.settings, reportTime: '20:00' }; a.settingsUpdatedAt = T2;
+    b.settings = { ...b.settings, reportTime: '21:00' }; b.settingsUpdatedAt = T1;
+    const m = sync.mergeStates(a, b);
+    assert.deepEqual(m.chat.map((x) => x.id), ['m1', 'm2']);
+    assert.equal(m.userName, 'Deepthi');
+    assert.equal(m.settings.reportTime, '20:00');
+  });
+
+  check('sync merge is idempotent under canonical compare (no ping-pong)', () => {
+    const a = base(), b = base();
+    a.seats.find((x) => x.code === 'AC-01').student = student('Kavya');
+    a.seats.find((x) => x.code === 'AC-01').updatedAt = T1;
+    a.fees.push({ id: 'fee-1', date: '2026-12-31', studentName: 'Kavya', amount: 1500, updatedAt: T1 });
+    const merged = sync.mergeStates(b, a);
+    const again = sync.mergeStates(merged, merged);
+    assert.equal(sync.canonical(again), sync.canonical(merged));
+    assert.equal(sync.canonical({ b: 1, a: { d: 2, c: 3 } }), sync.canonical({ a: { c: 3, d: 2 }, b: 1 }));
+  });
+
+  check('store update stamps changed seat + tombstones deletions', () => {
+    store.__resetStore(); store.getState();
+    store.update((d) => {
+      d.seats.find((x) => x.code === 'AC-07').student = student('Meena');
+      d.repairs.push({ id: 'rep-x', title: 'Light', detail: 'flicker', location: 'AC-07', status: 'OPEN', createdAt: T1 });
+    });
+    let s = store.getState();
+    assert.ok(s.seats.find((x) => x.code === 'AC-07').updatedAt);
+    assert.ok(s.repairs[0].updatedAt);
+    store.update((d) => { d.repairs = []; });
+    s = store.getState();
+    assert.ok(s.tombstones.some((t) => t.collection === 'repairs' && t.id === 'rep-x'));
+  });
+}
+
 
 console.log(`\nAll ${passed} checks passed.`);
