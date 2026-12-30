@@ -14,6 +14,7 @@
 //   POST /login   -> password (PBKDF2) + TOTP, sets signed session cookie
 //   POST /logout  -> clears the cookie
 import crypto from 'node:crypto';
+import { connectLambda } from '@netlify/blobs';
 import {
   ADMIN_AUTH_DOC_KEY,
   SESSION_COOKIE_NAME,
@@ -138,15 +139,24 @@ function sessionCookie(config, env, maxAgeSec) {
 const REMEMBER_MAX_AGE_SEC = 30 * 24 * 60 * 60;
 const SESSION_MAX_AGE_SEC = 12 * 60 * 60;
 
-// Injectable for tests: stub readDoc/writeDoc/env/sleep, no Netlify needed.
+// Injectable for tests: stub readDoc/writeDoc/env/sleep/connect, no Netlify needed.
 export function createAuthHandler({
   readDoc = readCloudDoc,
   writeDoc = writeCloudDoc,
   env = process.env,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  failureDelayMs = 600
+  failureDelayMs = 600,
+  connect = connectLambda
 } = {}) {
   return async (event) => {
+    // Lambda-compat handler: Netlify Blobs needs connectLambda(event) before
+    // getStore() works (without RADHA_* env vars, config comes from Blobs).
+    // Guarded so tests/local runs without a blobs context still work.
+    try {
+      connect?.(event);
+    } catch {
+      /* no blobs context (tests/local) — readDoc/writeDoc handle fallback */
+    }
     const path = event.path || '';
     const method = (event.httpMethod || 'GET').toUpperCase();
 

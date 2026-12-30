@@ -420,6 +420,19 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     assert.equal(b.serverConfigured, false);
     assert.equal(b.authenticated, false);
   });
+  await acheck('server auth: connectLambda called with event, failure guarded', async () => {
+    const seen = [];
+    const h = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async () => {}, connect: (e) => seen.push(e) });
+    const event = ev('GET', '/status');
+    const r = await h(event);
+    assert.equal(r.statusCode, 200);
+    assert.equal(seen.length, 1);
+    assert.equal(seen[0], event);
+    const hThrow = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async () => {}, connect: () => { throw new Error('no blobs context'); } });
+    const r2 = await hThrow(ev('GET', '/status'));
+    assert.equal(r2.statusCode, 200);
+    assert.equal(JSON.parse(r2.body).setupRequired, true);
+  });
   await acheck('server setup: cross-origin request refused, nothing saved', async () => {
     const r = await handler(ev('POST', '/setup', setupBody(), { origin: 'https://evil.example' }));
     assert.equal(r.statusCode, 403);
