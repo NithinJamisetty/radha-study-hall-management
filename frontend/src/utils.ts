@@ -78,26 +78,26 @@ export async function cloudPush(): Promise<string> {
     body: JSON.stringify({ v3Store: getState(), v3SavedAt: new Date().toISOString() }),
   });
   if (!res.ok) throw new Error(`Cloud push failed (${res.status})`);
-  return 'Cloud ki save ayindi ✓';
+  return 'Saved to cloud ✓';
 }
 export async function cloudPull(): Promise<string> {
   const res = await fetch('/.netlify/functions/cloud/app-state', { credentials: 'include' });
   if (!res.ok) throw new Error(`Cloud pull failed (${res.status})`);
   const data = await res.json();
   const remote = data?.appState?.v3Store || data?.v3Store;
-  if (!remote || !Array.isArray(remote.seats)) throw new Error('Cloud lo v3 data ledu');
+  if (!remote || !Array.isArray(remote.seats)) throw new Error('No saved data found in the cloud');
   update((d) => { Object.assign(d, remote); });
-  return 'Cloud nunchi data techukunna ✓';
+  return 'Data loaded from cloud ✓';
 }
 
 /* ---- push notifications ---- */
 export async function enablePush(): Promise<string> {
   if (!('serviceWorker' in navigator) || !('PushManager' in window))
-    throw new Error('Ee browser lo push notifications levu');
+    throw new Error('Push notifications are not supported in this browser');
   const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('Notification permission ivvaledu');
+  if (perm !== 'granted') throw new Error('Notification permission was not granted');
   const keyRes = await fetch('/.netlify/functions/push/vapid-public-key', { credentials: 'include' });
-  if (!keyRes.ok) throw new Error('Push server ready ga ledu');
+  if (!keyRes.ok) throw new Error('Push server is not ready yet');
   const { publicKey } = await keyRes.json();
   const reg = await navigator.serviceWorker.ready;
   const sub = await reg.pushManager.subscribe({
@@ -109,22 +109,22 @@ export async function enablePush(): Promise<string> {
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ subscription: sub.toJSON(), deviceLabel: navigator.userAgent.slice(0, 60) }),
   });
-  if (!res.ok) throw new Error('Push subscribe fail ayindi');
-  return 'Push notifications on ayyayi ✓';
+  if (!res.ok) throw new Error('Push subscription failed');
+  return 'Push notifications are on ✓';
 }
 
 /* ---- notifications (Radha Study Hall) ---- */
 export async function requestNotifications(): Promise<string> {
-  if (!('Notification' in window)) throw new Error('Ee browser lo notifications levu');
+  if (!('Notification' in window)) throw new Error('Notifications are not supported in this browser');
   if ('serviceWorker' in navigator) {
     try { await navigator.serviceWorker.register('/sw.js'); } catch { /* already */ }
   }
   const perm = await Notification.requestPermission();
-  if (perm !== 'granted') throw new Error('Notification permission ivvaledu — browser settings lo allow chey');
-  await showNotification('Radha Study Hall', 'Notifications on ayyayi ✓ Roju 9 PM report reminder vastundi.');
+  if (perm !== 'granted') throw new Error('Notification permission was not granted — please allow it in browser settings');
+  await showNotification('Radha Study Hall', 'Notifications are on ✓ You will get the daily 9 PM report reminder.');
   // also try push subscription for closed-app alerts (best effort)
   try { await enablePush(); } catch { /* local notifications still work */ }
-  return 'Notifications on ayyayi ✓';
+  return 'Notifications are on ✓';
 }
 export async function showNotification(title: string, body: string) {
   if (!('Notification' in window) || Notification.permission !== 'granted') return;

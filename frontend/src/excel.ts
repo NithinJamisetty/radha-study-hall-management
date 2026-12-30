@@ -116,7 +116,7 @@ async function unzipTexts(buffer: ArrayBuffer): Promise<Map<string, string>> {
       out.set(name, dec.decode(comp));
     } else if (method === 8) {
       if (typeof DecompressionStream === 'undefined')
-        throw new Error('Ee browser lo Excel open cheyalemu — CSV ga save chesi upload chey');
+        throw new Error('This browser cannot open Excel files — please save as CSV and upload that');
       const copy = new Uint8Array(comp.byteLength); copy.set(comp);
       const stream = new Blob([copy as BlobPart]).stream().pipeThrough(new DecompressionStream('deflate-raw'));
       out.set(name, dec.decode(await new Response(stream).arrayBuffer()));
@@ -156,7 +156,7 @@ export async function parseXlsxGrid(buffer: ArrayBuffer): Promise<string[][]> {
     sheetPath = [...files.keys()].filter((k) => /^xl\/worksheets\/sheet\d+\.xml$/.test(k)).sort()[0] || '';
   }
   const xml = files.get(sheetPath);
-  if (!xml) throw new Error('Excel lo sheet kanipinchaledu');
+  if (!xml) throw new Error('No sheet found in the Excel file');
   const grid: string[][] = [];
   for (const rowMatch of xml.matchAll(/<row[^>]*>([\s\S]*?)<\/row>/g)) {
     const row: string[] = [];
@@ -299,8 +299,8 @@ export function buildImportPlan(grid: string[][], state: HallState): ImportPlan 
     }
     if (found.seat !== undefined || found.name !== undefined) { headerAt = i; cols = found; break; }
   }
-  if (headerAt < 0) throw new Error('Sheet lo Seat / Name columns kanipinchaledu — template download chesi ade format lo fill chey');
-  if (cols.seat === undefined) throw new Error('Sheet lo Seat column ledu — template format vadandi');
+  if (headerAt < 0) throw new Error('Seat / Name columns not found in the sheet — please download the template and use that format');
+  if (cols.seat === undefined) throw new Error('Seat column is missing — please use the template format');
 
   const cell = (row: string[], field: string) => (cols[field] !== undefined ? String(row[cols[field]] ?? '').trim() : '');
   const rows: ImportRow[] = [];
@@ -314,19 +314,19 @@ export function buildImportPlan(grid: string[][], state: HallState): ImportPlan 
     const code = resolveSeatCode(seatRaw, cell(row, 'zone'));
     if (!code) {
       rows.push({ rowNum, seatCode: seatRaw || '?', slot: 1, action: 'skip',
-        reason: /^\d+$/.test(seatRaw.trim()) ? 'Seat number ki Zone (AC/Non-AC) column kavali' : `Seat code ardham kaledu: "${seatRaw}"` });
+        reason: /^\d+$/.test(seatRaw.trim()) ? 'Seat number needs a Zone (AC/Non-AC) column' : `Could not understand seat code: "${seatRaw}"` });
       continue;
     }
     const seat = state.seats.find((x) => x.code === code);
     if (!seat) {
-      rows.push({ rowNum, seatCode: code, slot: 1, action: 'skip', reason: `Seat ${code} hall lo ledu` });
+      rows.push({ rowNum, seatCode: code, slot: 1, action: 'skip', reason: `Seat ${code} does not exist in the hall` });
       continue;
     }
     const slot: 1 | 2 = /^2|second|shared/i.test(cell(row, 'slot')) ? 2 : 1;
     const key = `${code}#${slot}`;
     if (seen.has(key)) {
       const prev = rows[seen.get(key)!];
-      prev.action = 'skip'; prev.reason = `Duplicate row — kinda row (row ${rowNum}) vadatha`; prev.student = undefined;
+      prev.action = 'skip'; prev.reason = `Duplicate row — using the later row (row ${rowNum})`; prev.student = undefined;
     }
     seen.set(key, rows.length);
 
@@ -404,7 +404,7 @@ export async function planSeatFileImport(file: File): Promise<ImportPlan> {
   const grid = /\.csv$/i.test(file.name)
     ? parseCsvGrid(await file.text())
     : await parseXlsxGrid(await file.arrayBuffer());
-  if (!grid.length) throw new Error('File empty ga undi');
+  if (!grid.length) throw new Error('The file is empty');
   return buildImportPlan(grid, getState());
 }
 
@@ -424,17 +424,17 @@ export function templateSheets(state: HallState): XlsxSheet[] {
     if (seat.student2) push(2, seat.student2);
   }
   const example: (string | number)[][] = [
-    ['Radha Study Hall — Excel upload ela cheyali'],
-    ['1. "Seating" sheet lo Name column lo student peru rayandi. Seat codes already unnayi.'],
-    ['2. Name empty ga unte aa seat vacate avuthundi. Peru unte assign/update avuthundi.'],
-    ['3. Fee Status: PAID leda PENDING. Dates: 2027-01-15 leda 15/01/2027 format.'],
-    ['4. Shift: morning / afternoon / evening / full. Shared seat ki Slot 2 row add cheyandi.'],
-    ['5. File save chesi app lo Seating → Excel upload cheyandi. Preview chusi confirm cheyandi.'],
+    ['Radha Study Hall — How to upload the Excel sheet'],
+    ['1. In the "Seating" sheet, write student names in the Name column. Seat codes are already filled in.'],
+    ['2. An empty Name vacates that seat. A name assigns or updates the student.'],
+    ['3. Fee Status: PAID or PENDING. Dates: 2027-01-15 or 15/01/2027 format.'],
+    ['4. Shift: morning / afternoon / evening / full. For a shared seat, add a Slot 2 row.'],
+    ['5. Save the file and upload it in the app under Seating → Excel upload. Check the preview, then confirm.'],
     [],
     TEMPLATE_HEADERS,
     ['AC-01', 'AC', 1, 'Kavya Sharma', '9876543210', 1500, 'PAID', '2026-12-01', '2027-01-01', 'full', 'UPSC'],
     ['AC-02', 'AC', 1, 'Ravi Kumar', '9123456780', 1500, 'PENDING', '2026-12-15', '2027-01-15', 'morning', ''],
-    ['NA-01', 'Non-AC', 1, 'Sneha', '', 1000, 'PAID', '', '', 'evening', 'Dates empty unte ivala nunchi 30 days'],
+    ['NA-01', 'Non-AC', 1, 'Sneha', '', 1000, 'PAID', '', '', 'evening', 'If dates are empty, 30 days from today'],
   ];
   return [
     { name: 'Seating', rows, widths: [10, 10, 7, 24, 15, 9, 12, 13, 13, 11, 20] },

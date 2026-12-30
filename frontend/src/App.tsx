@@ -44,7 +44,7 @@ let toastFn: (msg: string) => void = () => {};
 const toast = (m: string) => toastFn(m);
 async function copyText(t: string, msg = 'Copied ✓') {
   try { await navigator.clipboard.writeText(t); toast(msg); }
-  catch { toast('Copy fail ayindi'); }
+  catch { toast('Copy failed'); }
 }
 
 /* ---------------- unlock ---------------- */
@@ -204,11 +204,11 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               {s.userName ? `Namaste, ${s.userName}` : s.settings.hallName}
             </h2>
             <p className="text-emerald-100 text-sm mt-1">
-              {st.totalStudents} students · {st.empty} seats empty · ivala collection {inr(st.todayFees.total)}
+              {st.totalStudents} students · {st.empty} seats empty · collected today {inr(st.todayFees.total)}
             </p>
             <div className="flex gap-2 mt-4">
               <button className="chip !bg-white !text-emerald-900 font-bold" onClick={() => go('chat')}>
-                <MessageCircle className="w-3.5 h-3.5" /> deepuu tho matladu
+                <MessageCircle className="w-3.5 h-3.5" /> Chat with deepuu
               </button>
               <button className="chip !bg-white/15 !text-white !border-white/30" onClick={() => go('reports')}>
                 <Share2 className="w-3.5 h-3.5" /> Daily report
@@ -246,14 +246,14 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               </div>
             </div>
           ))}
-          <button className="btn-ghost mt-1" onClick={() => go('attendance')}>Attendance mark chey</button>
+          <button className="btn-ghost mt-1" onClick={() => go('attendance')}>Mark attendance</button>
         </div>
       </div>
 
       <div className="grid lg:grid-cols-3 gap-4">
         <div className="card p-5 rise">
           <h3 className="font-display font-bold mb-2">⚠️ Expiring / overdue</h3>
-          {st.overdue.length + st.expiringSoon.length === 0 && <p className="text-sm text-slate-500">Evaru leru 🎉</p>}
+          {st.overdue.length + st.expiringSoon.length === 0 && <p className="text-sm text-slate-500">Nobody 🎉</p>}
           {[...st.overdue.map((e) => ({ ...e, tag: 'OVERDUE' })), ...st.expiringSoon.map((e) => ({ ...e, tag: 'SOON' }))].slice(0, 6).map((e, i) => (
             <div key={i} className="flex justify-between text-sm py-1.5 border-b border-slate-100 last:border-0">
               <span>{e.name} <span className="text-slate-400">({e.seatCode})</span></span>
@@ -269,8 +269,8 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               <div className="text-xs text-slate-500 truncate">{r.detail}</div>
             </div>
           ))}
-          {st.openRepairs === 0 && <p className="text-sm text-slate-500">Anni bagunnayi ✓</p>}
-          <button className="btn-ghost mt-2" onClick={() => go('repairs')}>Repairs chudu</button>
+          {st.openRepairs === 0 && <p className="text-sm text-slate-500">All clear ✓</p>}
+          <button className="btn-ghost mt-2" onClick={() => go('repairs')}>View repairs</button>
         </div>
         <div className="card p-5 rise">
           <h3 className="font-display font-bold mb-2">Recent activity</h3>
@@ -280,7 +280,7 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
               <div className="text-[11px] text-slate-400">{new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>
             </div>
           ))}
-          {s.activity.length === 0 && <p className="text-sm text-slate-500">Inka activity ledu — deepuu ki edaina cheppu.</p>}
+          {s.activity.length === 0 && <p className="text-sm text-slate-500">No activity yet — tell deepuu something and it will show up here.</p>}
         </div>
       </div>
     </div>
@@ -306,7 +306,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [slot]);
   function save() {
-    if (!name.trim()) { toast('Student peru ivvu'); return; }
+    if (!name.trim()) { toast('Enter the student name'); return; }
     const rec: Student = {
       name: name.trim(), phone: phone || undefined, feeAmount: Number(fee) || 0,
       feeStatus: paid ? 'PAID' : 'PENDING',
@@ -319,7 +319,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
       if (slot === 1) t.student = rec; else t.student2 = rec;
       logActivity(d, `${cur ? 'Updated' : 'Admission'}: ${rec.name} → ${live.code}${slot === 2 ? ' (shared)' : ''}`);
     });
-    toast(`${live.code} save ayindi ✓`); onClose();
+    toast(`${live.code} saved ✓`); onClose();
   }
   function vacate() {
     update((d) => {
@@ -328,7 +328,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
       if (slot === 1) { t.student = t.student2 || null; t.student2 = null; } else t.student2 = null;
       logActivity(d, `Vacated: ${who || ''} (${live.code})`);
     });
-    toast('Seat vacate ayindi'); onClose();
+    toast('Seat vacated'); onClose();
   }
   const upi = cur ? upiLink(s, cur.feeAmount, `Radha Study Hall ${live.code}`) : '';
   return (
@@ -397,7 +397,7 @@ function Seating({ s }: { s: HallState }) {
       const plan = await planSeatFileImport(f);
       setPreview({ plan, fileName: f.name });
     } catch (e: any) {
-      toast(e?.message || 'File chadavaledu — template format check chey');
+      toast(e?.message || 'Could not read the file — please check the template format');
     } finally { setBusy(false); }
   }
   return (
@@ -414,7 +414,7 @@ function Seating({ s }: { s: HallState }) {
       </div>
       <div className="relative mb-3">
         <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
-        <input className="input !pl-9" placeholder="Seat code leda student peru search…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input !pl-9" placeholder="Search seat code or student name…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       {(['AC', 'NON_AC'] as const).filter((z) => zone === 'ALL' || zone === z).map((z) => {
         const rows = seats.filter((x) => x.zone === z);
@@ -457,8 +457,8 @@ function Seating({ s }: { s: HallState }) {
         );
       })}
       <div className="card p-4 mb-3">
-        <div className="font-display font-bold mb-1">📊 Excel tho bulk update</div>
-        <p className="text-xs text-slate-500 mb-3">Template download chesi, peru lu fill chesi, malli upload chey — seating motham okesari update avuthundi. Name empty unte aa seat vacate avuthundi.</p>
+        <div className="font-display font-bold mb-1">📊 Bulk update with Excel</div>
+        <p className="text-xs text-slate-500 mb-3">Download the template, fill in the names, and upload it back — the whole seating updates at once. Leave a name empty to vacate that seat.</p>
         <div className="flex flex-wrap gap-2">
           <button className="btn-primary flex items-center gap-1.5" disabled={busy} onClick={() => fileRef.current?.click()}>
             <Upload className="w-4 h-4" /> {busy ? 'Chaduvuthunna…' : 'Excel upload'}
@@ -467,7 +467,7 @@ function Seating({ s }: { s: HallState }) {
             <Download className="w-4 h-4" /> Template download
           </button>
           <button className="btn-ghost flex items-center gap-1.5" onClick={() => exportSeatsXlsx(s)}><Download className="w-4 h-4" /> Excel export</button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}><Download className="w-4 h-4" /> CSV (Sheets ki)</button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}><Download className="w-4 h-4" /> CSV (for Sheets)</button>
           <input ref={fileRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={async (e) => {
             const f = e.target.files?.[0]; e.target.value = '';
             if (f) await onExcelFile(f);
@@ -488,7 +488,7 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
   const changes = c.assign + c.update + c.replace + c.vacate;
   function confirm() {
     const r = applyImportPlan(plan);
-    toast(`Excel import ayindi ✓ ${r.assign} new, ${r.update} updated, ${r.replace} replaced, ${r.vacate} vacated`);
+    toast(`Excel imported ✓ ${r.assign} new, ${r.update} updated, ${r.replace} replaced, ${r.vacate} vacated`);
     onClose();
   }
   const chip = (label: string, n: number, cls: string) => (
@@ -496,7 +496,7 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
   );
   return (
     <Sheet title="Excel import preview" onClose={onClose}>
-      <p className="text-xs text-slate-500 mb-3">{fileName} — {c.detected} rows kanipinchayi. Confirm cheste matrame seating change avuthundi.</p>
+      <p className="text-xs text-slate-500 mb-3">{fileName} — {c.detected} rows found. Seating changes only after you confirm.</p>
       <div className="flex flex-wrap gap-1.5 mb-3">
         {chip('New assign', c.assign, 'bg-emerald-100 text-emerald-700')}
         {chip('Update', c.update, 'bg-sky-100 text-sky-700')}
@@ -510,7 +510,7 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
           <div className="text-sm font-bold text-rose-700 mb-1">⚠️ Occupied seat conflicts ({conflicts.length}) — confirm cheste replace avutharu</div>
           <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
             {conflicts.slice(0, 20).map((r) => <div key={r.rowNum}>{r.seatCode}: {r.existingName} → {r.student?.name}</div>)}
-            {conflicts.length > 20 && <div>… inka {conflicts.length - 20}</div>}
+            {conflicts.length > 20 && <div>… and {conflicts.length - 20}</div>}
           </div>
         </div>
       )}
@@ -525,14 +525,14 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
           <div className="text-sm font-bold mb-1">Skipped rows ({skipped.length})</div>
           <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
             {skipped.slice(0, 20).map((r) => <div key={r.rowNum}>Row {r.rowNum} ({r.seatCode}): {r.reason}</div>)}
-            {skipped.length > 20 && <div>… inka {skipped.length - 20}</div>}
+            {skipped.length > 20 && <div>… and {skipped.length - 20}</div>}
           </div>
         </div>
       )}
-      {changes === 0 && <p className="text-sm text-slate-500 mb-3">Changes em levu — sheet ippudu unna seating tho same undi.</p>}
+      {changes === 0 && <p className="text-sm text-slate-500 mb-3">No changes — the sheet matches the current seating.</p>}
       <div className="flex gap-2 pt-1">
         <button className="btn-primary flex-1" disabled={changes === 0} onClick={confirm}>
-          Confirm — {changes} changes apply chey
+          Confirm — apply {changes} changes
         </button>
         <button className="btn-ghost" onClick={onClose}>Cancel</button>
       </div>
@@ -553,7 +553,7 @@ function Students({ s }: { s: HallState }) {
       <PageTitle title="Students" sub={`${rows.length} students`} />
       <div className="relative mb-3">
         <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
-        <input className="input !pl-9" placeholder="Peru leda seat search…" value={q} onChange={(e) => setQ(e.target.value)} />
+        <input className="input !pl-9" placeholder="Search name or seat…" value={q} onChange={(e) => setQ(e.target.value)} />
       </div>
       <div className="flex gap-2 mb-3 overflow-x-auto no-scrollbar">
         {(['all', 'PAID', 'PENDING', 'expiring'] as const).map((f) => (
@@ -591,7 +591,7 @@ function Students({ s }: { s: HallState }) {
           </div>
         ))}
       </div>
-      {rows.length === 0 && <Empty text="Students evaru leru. Seating lo add chey leda deepuu ki cheppu." />}
+      {rows.length === 0 && <Empty text="No students yet. Add them in Seating or tell deepuu." />}
     </div>
   );
 }
@@ -603,7 +603,7 @@ function Fees({ s }: { s: HallState }) {
   const pending = allStudents(s).filter((r) => r.student.feeStatus === 'PENDING');
   function record() {
     const amt = Number(amount);
-    if (!amt) { toast('Amount ivvu'); return; }
+    if (!amt) { toast('Enter an amount'); return; }
     const row = allStudents(s).find((r) => r.student.name.toLowerCase() === name.trim().toLowerCase());
     update((d) => {
       d.fees.push({ id: uid('fee'), date: todayStr(), studentName: name.trim() || 'Collection', seatCode: row?.seatCode, amount: amt });
@@ -614,11 +614,11 @@ function Fees({ s }: { s: HallState }) {
       }
       logActivity(d, `Fee: ${name.trim() || 'Collection'} ${inr(amt)}`);
     });
-    setName(''); setAmount(''); toast('Fee record ayindi ✓');
+    setName(''); setAmount(''); toast('Fee recorded ✓');
   }
   return (
     <div className="space-y-4">
-      <PageTitle title="Fees" sub={`Ivala ${inr(st.todayFees.total)} · Ee month ${inr(st.monthFees)} · Pending ${inr(st.pendingFeeAmount)}`} />
+      <PageTitle title="Fees" sub={`Today ${inr(st.todayFees.total)} · This month ${inr(st.monthFees)} · Pending ${inr(st.pendingFeeAmount)}`} />
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 scene">
         <div className="tilt"><Stat label="Today" value={inr(st.todayFees.total)} sub={`${st.todayFees.count} payments`} /></div>
         <div className="tilt"><Stat label="This month" value={inr(st.monthFees)} /></div>
@@ -628,7 +628,7 @@ function Fees({ s }: { s: HallState }) {
       <div className="card p-5">
         <h3 className="font-display font-bold mb-3">Record payment</h3>
         <div className="flex flex-col sm:flex-row gap-2">
-          <input className="input" placeholder="Student peru" value={name} onChange={(e) => setName(e.target.value)} list="student-names" />
+          <input className="input" placeholder="Student name" value={name} onChange={(e) => setName(e.target.value)} list="student-names" />
           <datalist id="student-names">{allStudents(s).map((r) => <option key={r.seatCode + r.slot} value={r.student.name} />)}</datalist>
           <input className="input sm:w-40" placeholder="Amount ₹" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
           <button className="btn-primary" onClick={record}>Record</button>
@@ -646,7 +646,7 @@ function Fees({ s }: { s: HallState }) {
               </span>
             </div>
           ))}
-          {pending.length === 0 && <p className="text-sm text-slate-500">Andaru paid 🎉</p>}
+          {pending.length === 0 && <p className="text-sm text-slate-500">Everyone has paid 🎉</p>}
         </div>
         <div className="card p-5">
           <h3 className="font-display font-bold mb-2">Collection history</h3>
@@ -656,7 +656,7 @@ function Fees({ s }: { s: HallState }) {
               <span><b>{inr(f.amount)}</b> <span className="text-slate-400 text-xs">{f.date}</span></span>
             </div>
           ))}
-          {s.fees.length === 0 && <p className="text-sm text-slate-500">Inka collections levu.</p>}
+          {s.fees.length === 0 && <p className="text-sm text-slate-500">No collections yet.</p>}
         </div>
       </div>
     </div>
@@ -719,22 +719,22 @@ function Chat({ s }: { s: HallState }) {
       update((d) => { d.chat.push({ id: uid('m'), role: 'bot', text: r.reply, at: new Date().toISOString() }); d.chat = d.chat.slice(-120); });
     } finally { setBusy(false); }
   }
-  const chips = ['students entha mandi unnaru?', 'Non-AC eni?', 'ivala fees entha collect ayindi?',
-    'fee pending evaru?', 'report pampu', 'repu morning shift ki notice draft chey, silence maintain cheyamani'];
+  const chips = ['How many students are there?', 'How many Non-AC seats?', 'How much fee was collected today?',
+    'Who has pending fees?', 'Send the report', 'Draft a notice for tomorrow morning shift about maintaining silence'];
   return (
     <div className="flex flex-col" style={{ height: 'calc(100dvh - 190px)', minHeight: 420 }}>
       <div className="hero-grad rounded-[24px] px-5 py-4 text-white flex items-center gap-3 depth mb-3">
         <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center text-2xl floaty">🌸</div>
         <div>
           <div className="font-display font-bold text-lg leading-none">deepuu</div>
-          <div className="text-xs text-emerald-100">nee study hall assistant · online</div>
+          <div className="text-xs text-emerald-100">your study hall assistant · online</div>
         </div>
       </div>
       <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
         {s.chat.length === 0 && (
           <div className="card p-5 text-sm rise">
-            Heyy{s.userName ? ` ${s.userName}` : ''} 👋 Nenu deepuu. Students, fees, attendance adugu —
-            admission, fee, repair, waitlist, expense cheppu record chestha. Notice draft kuda chestha.
+            Hey{s.userName ? ` ${s.userName}` : ''} 👋 I'm deepuu. Ask me about students, fees or attendance —
+            or tell me an admission, fee, repair, waitlist or expense and I'll record it. I can draft notices too.
           </div>
         )}
         {s.chat.map((m) => (
@@ -766,7 +766,7 @@ function Chat({ s }: { s: HallState }) {
         {chips.map((c) => <button key={c} className="chip" onClick={() => send(c)}>{c}</button>)}
       </div>
       <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input className="input !rounded-full !py-3" placeholder="deepuu ki cheppu…" value={input}
+        <input className="input !rounded-full !py-3" placeholder="Message deepuu…" value={input}
           onChange={(e) => setInput(e.target.value)} />
         <button className="btn-primary !rounded-full !px-4 flex items-center" disabled={busy} aria-label="Send">
           <Send className="w-4 h-4" />
@@ -801,20 +801,20 @@ function Reports({ s }: { s: HallState }) {
   const saved = s.reports.find((r) => r.date === date);
   return (
     <div className="space-y-4">
-      <PageTitle title="Reports" sub={`Daily report ${s.settings.reportTime} ki ready avuthundi`}
+      <PageTitle title="Reports" sub={`Daily report is ready at ${s.settings.reportTime}`}
         action={<input type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />} />
       {due && date === todayStr() && (
         <div className="rounded-[24px] p-5 text-white hero-grad depth rise">
-          <div className="font-display font-bold text-lg">🕘 Ivala report time ayindi!</div>
-          <p className="text-sm text-emerald-100">Report ready. WhatsApp ki pampu leda copy chey — pampaka sent ga mark avuthundi.</p>
+          <div className="font-display font-bold text-lg">🕘 It's time for today's report!</div>
+          <p className="text-sm text-emerald-100">The report is ready. Send it on WhatsApp or copy it — it will be marked as sent.</p>
         </div>
       )}
       <div className="card p-5 rise">
         <pre className="whitespace-pre-wrap text-sm leading-relaxed font-sans">{report}</pre>
         <div className="flex flex-wrap gap-2 mt-4">
           <a className="btn-primary inline-flex items-center gap-2" target="_blank" rel="noreferrer"
-            href={waLink(undefined, report)} onClick={() => { markReportSent(report); toast('Report sent ga mark chesa ✓'); }}>
-            <Share2 className="w-4 h-4" /> WhatsApp ki pampu
+            href={waLink(undefined, report)} onClick={() => { markReportSent(report); toast('Report marked as sent ✓'); }}>
+            <Share2 className="w-4 h-4" /> Send on WhatsApp
           </a>
           <button className="btn-ghost flex items-center gap-1.5" onClick={() => { copyText(report); markReportSent(report); }}>
             <Copy className="w-4 h-4" /> Copy
@@ -839,7 +839,7 @@ function Reports({ s }: { s: HallState }) {
             </span>
           </div>
         ))}
-        {s.reports.length === 0 && <p className="text-sm text-slate-500">Inka reports levu. Modati report {s.settings.reportTime} ki ready avuthundi.</p>}
+        {s.reports.length === 0 && <p className="text-sm text-slate-500">No reports yet. The first report will be ready at {s.settings.reportTime}.</p>}
       </div>
       <div className="card p-5">
         <h3 className="font-display font-bold mb-2">📢 Saved notices</h3>
@@ -852,7 +852,7 @@ function Reports({ s }: { s: HallState }) {
             </div>
           </div>
         ))}
-        {s.notices.length === 0 && <p className="text-sm text-slate-500">Notices levu — deepuu ki "notice draft chey" ani cheppu.</p>}
+        {s.notices.length === 0 && <p className="text-sm text-slate-500">No notices yet — ask deepuu to draft a notice.</p>}
       </div>
     </div>
   );
@@ -864,12 +864,12 @@ function Repairs({ s }: { s: HallState }) {
   const [detail, setDetail] = useState('');
   const [location, setLocation] = useState('Study Hall');
   function add() {
-    if (!title.trim() && !detail.trim()) { toast('Repair detail ivvu'); return; }
+    if (!title.trim() && !detail.trim()) { toast('Enter the repair detail'); return; }
     update((d) => {
       d.repairs.unshift({ id: uid('repair'), title: title.trim() || 'Repair', detail: detail.trim(), location, status: 'OPEN', createdAt: new Date().toISOString() });
       logActivity(d, `Repair logged: ${title.trim() || detail.trim()}`);
     });
-    setTitle(''); setDetail(''); toast('Repair log ayindi ✓');
+    setTitle(''); setDetail(''); toast('Repair logged ✓');
   }
   return (
     <div className="space-y-4">
@@ -912,7 +912,7 @@ function Repairs({ s }: { s: HallState }) {
           </div>
         ))}
       </div>
-      {s.repairs.length === 0 && <Empty text="Repairs levu — deepuu ki cheppu, e.g. 'AC repair kavali'." />}
+      {s.repairs.length === 0 && <Empty text="No repairs yet — tell deepuu, e.g. 'AC repair needed'." />}
     </div>
   );
 }
@@ -931,13 +931,13 @@ function Ops({ s }: { s: HallState }) {
   })).filter((x) => x.value > 0);
   return (
     <div className="space-y-4">
-      <PageTitle title="Waitlist & Expenses" sub={`Waitlist ${st.waitlistCount} · Ee month net ${inr(st.monthNet)}`} />
+      <PageTitle title="Waitlist & Expenses" sub={`Waitlist ${st.waitlistCount} · This month net ${inr(st.monthNet)}`} />
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="card p-5">
           <h3 className="font-display font-bold mb-3">📋 Waitlist</h3>
           <div className="flex flex-col gap-2 mb-3">
             <div className="flex gap-2">
-              <input className="input" placeholder="Peru" value={wlName} onChange={(e) => setWlName(e.target.value)} />
+              <input className="input" placeholder="Name" value={wlName} onChange={(e) => setWlName(e.target.value)} />
               <input className="input" placeholder="Phone" value={wlPhone} onChange={(e) => setWlPhone(e.target.value)} />
             </div>
             <div className="flex gap-2">
@@ -945,9 +945,9 @@ function Ops({ s }: { s: HallState }) {
                 <button key={z} className={`chip ${wlZone === z ? 'on' : ''}`} onClick={() => setWlZone(z)}>{z === 'NON_AC' ? 'Non-AC' : z}</button>
               ))}
               <button className="btn-primary ml-auto" onClick={() => {
-                if (!wlName.trim()) { toast('Peru ivvu'); return; }
+                if (!wlName.trim()) { toast('Enter a name'); return; }
                 update((d) => { d.waitlist.push({ id: uid('wl'), name: wlName.trim(), phone: wlPhone || undefined, preferredZone: wlZone, preferredShift: 'full', createdAt: todayStr() }); logActivity(d, `Waitlist: ${wlName.trim()} added`); });
-                setWlName(''); setWlPhone(''); toast('Waitlist lo add ayindi ✓');
+                setWlName(''); setWlPhone(''); toast('Added to the waitlist ✓');
               }}>Add</button>
             </div>
           </div>
@@ -955,12 +955,12 @@ function Ops({ s }: { s: HallState }) {
             <div key={w.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
               <span><b className="text-emerald-800">{i + 1}.</b> {w.name} <span className="text-slate-400">({w.preferredZone === 'NON_AC' ? 'Non-AC' : w.preferredZone}){w.phone ? ` · ${w.phone}` : ''}</span></span>
               <span className="flex gap-1">
-                {w.phone && <a className="chip" target="_blank" rel="noreferrer" href={waLink(w.phone, `Hello ${w.name}, ${s.settings.hallName} lo seat available ayindi. Interest unte reply cheyandi.`)}>WhatsApp</a>}
+                {w.phone && <a className="chip" target="_blank" rel="noreferrer" href={waLink(w.phone, `Hello ${w.name}, a seat is now available at ${s.settings.hallName}. Please reply if you are interested.`)}>WhatsApp</a>}
                 <button className="chip !text-rose-700" onClick={() => update((d) => { d.waitlist = d.waitlist.filter((x) => x.id !== w.id); })}>Remove</button>
               </span>
             </div>
           ))}
-          {s.waitlist.length === 0 && <p className="text-sm text-slate-500">Waitlist empty.</p>}
+          {s.waitlist.length === 0 && <p className="text-sm text-slate-500">The waitlist is empty.</p>}
         </div>
         <div className="space-y-4">
           <div className="card p-5">
@@ -973,9 +973,9 @@ function Ops({ s }: { s: HallState }) {
                 </select>
                 <input className="input !w-32" placeholder="₹" inputMode="numeric" value={expAmt} onChange={(e) => setExpAmt(e.target.value.replace(/\D/g, ''))} />
                 <button className="btn-primary" onClick={() => {
-                  const amt = Number(expAmt); if (!amt) { toast('Amount ivvu'); return; }
+                  const amt = Number(expAmt); if (!amt) { toast('Enter an amount'); return; }
                   update((d) => { d.expenses.unshift({ id: uid('exp'), date: todayStr(), category: expCat, description: expDesc, amount: amt, paidVia: 'Cash' }); logActivity(d, `Expense: ${expCat} ${inr(amt)}`); });
-                  setExpDesc(''); setExpAmt(''); toast('Expense record ayindi ✓');
+                  setExpDesc(''); setExpAmt(''); toast('Expense recorded ✓');
                 }}>Add</button>
               </div>
             </div>
@@ -988,7 +988,7 @@ function Ops({ s }: { s: HallState }) {
                 </span>
               </div>
             ))}
-            {s.expenses.length === 0 && <p className="text-sm text-slate-500">Expenses levu.</p>}
+            {s.expenses.length === 0 && <p className="text-sm text-slate-500">No expenses yet.</p>}
           </div>
           <div className="card p-5 hero-grad !border-0 text-white">
             <div className="text-xs uppercase tracking-wider text-emerald-200 font-bold">This month P&L</div>
@@ -1007,25 +1007,25 @@ function Studio({ s }: { s: HallState }) {
   const [nameInput, setNameInput] = useState(s.userName || '');
   return (
     <div className="space-y-4">
-      <PageTitle title="Studio" sub="deepuu ki nerpinchu — rules, peru, memories" />
+      <PageTitle title="Studio" sub="Teach deepuu — rules, your name, memories" />
       <div className="grid lg:grid-cols-2 gap-4">
         <div className="card p-5">
           <h3 className="font-display font-bold mb-3">🌸 deepuu memory</h3>
-          <label className="text-xs font-bold text-slate-500">NEE PERU (deepuu ila pilusthundi)</label>
+          <label className="text-xs font-bold text-slate-500">YOUR NAME (deepuu will call you this)</label>
           <div className="flex gap-2 mt-1 mb-4">
-            <input className="input" placeholder="Peru" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
+            <input className="input" placeholder="Your name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
             <button className="btn-primary" onClick={() => {
               update((d) => { d.userName = nameInput.trim() || null; });
-              toast('Peru save ayindi ✓');
+              toast('Name saved ✓');
             }}>Save</button>
           </div>
-          <label className="text-xs font-bold text-slate-500">KOTTA RULE NERPINCHU</label>
+          <label className="text-xs font-bold text-slate-500">TEACH A NEW RULE</label>
           <div className="flex gap-2 mt-1">
-            <input className="input" placeholder="e.g. Sunday hall 2pm varake" value={rule} onChange={(e) => setRule(e.target.value)} />
+            <input className="input" placeholder="e.g. On Sundays the hall closes at 2 PM" value={rule} onChange={(e) => setRule(e.target.value)} />
             <button className="btn-primary" onClick={() => {
               if (!rule.trim()) return;
               update((d) => { d.memories.unshift({ id: uid('mem'), title: rule.trim().slice(0, 40), content: rule.trim(), learnedAt: new Date().toISOString() }); });
-              setRule(''); toast('deepuu nerchukundi ✓');
+              setRule(''); toast('deepuu learned that ✓');
             }}>Teach</button>
           </div>
           <div className="mt-4 space-y-2">
@@ -1037,22 +1037,22 @@ function Studio({ s }: { s: HallState }) {
                 </button>
               </div>
             ))}
-            {s.memories.length === 0 && <p className="text-sm text-slate-500">Inka memories levu.</p>}
+            {s.memories.length === 0 && <p className="text-sm text-slate-500">No memories yet.</p>}
           </div>
         </div>
         <div className="card p-5">
-          <h3 className="font-display font-bold mb-2">deepuu em cheyagalthundi?</h3>
+          <h3 className="font-display font-bold mb-2">What can deepuu do?</h3>
           <ul className="text-sm space-y-2 text-slate-700">
-            <li>✅ "Kavya AC-12 seat ki join ayindi, fee 1500" — admission</li>
-            <li>✅ "Kavya 1500 fee kattindi" — payment + PAID</li>
+            <li>✅ "Kavya joined seat AC-12, fee 1500" — admission</li>
+            <li>✅ "Kavya paid 1500 fee" — payment + PAID</li>
             <li>✅ "evening attendance 64" — attendance</li>
-            <li>✅ "seat AC-12 light flicker, repair log chey"</li>
-            <li>✅ "Ravi ni waitlist lo add chey, AC kavali"</li>
-            <li>✅ "electricity bill 4200 expense add chey"</li>
-            <li>✅ "report pampu" / "repu notice draft chey…"</li>
-            <li>✅ "gurthu pettuko: …" — rule nerchukuntundi</li>
+            <li>✅ "Seat AC-12 light is flickering, log a repair"</li>
+            <li>✅ "Add Ravi to the waitlist, AC preferred"</li>
+            <li>✅ "Add electricity bill expense 4200"</li>
+            <li>✅ "Send the report" / "Draft a notice for tomorrow…"</li>
+            <li>✅ "Remember: …" — deepuu learns the rule</li>
           </ul>
-          <p className="text-xs text-slate-500 mt-3">Numbers anni real data nunchi matrame. Cheyani pani chesanu ani deepuu eppudu cheppadu.</p>
+          <p className="text-xs text-slate-500 mt-3">All numbers come from real data only. deepuu never claims to have done something it hasn't.</p>
         </div>
       </div>
     </div>
@@ -1063,9 +1063,9 @@ function Studio({ s }: { s: HallState }) {
 function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
   const [cfg, setCfg] = useState(s.settings);
   const fileRef = useRef<HTMLInputElement>(null);
-  const save = () => { update((d) => { d.settings = cfg; }); toast('Settings save ayyayi ✓'); };
+  const save = () => { update((d) => { d.settings = cfg; }); toast('Settings saved ✓'); };
   const run = async (fn: () => Promise<string>) => {
-    try { toast(await fn()); } catch (e: any) { toast(e?.message || 'Fail ayindi'); }
+    try { toast(await fn()); } catch (e: any) { toast(e?.message || 'Something failed'); }
   };
   return (
     <div className="space-y-4 max-w-2xl">
@@ -1093,7 +1093,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
       <div className="card p-5 space-y-3">
         <h3 className="font-display font-bold">🕘 Daily report</h3>
         <label className="flex items-center justify-between text-sm font-semibold">
-          Roju report reminder
+          Daily report reminder
           <input type="checkbox" className="w-5 h-5 accent-emerald-700" checked={cfg.reportEnabled}
             onChange={(e) => setCfg({ ...cfg, reportEnabled: e.target.checked })} />
         </label>
@@ -1104,23 +1104,23 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
         </label>
         <button className="btn-primary" onClick={save}>Save report settings</button>
         <button className="btn-primary flex items-center gap-2" onClick={() => run(requestNotifications)}>
-          <Bell className="w-4 h-4" /> Notifications on chey
+          <Bell className="w-4 h-4" /> Turn on notifications
         </button>
         <p className="text-xs text-slate-500">
           Permission: {typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'}.
-          On chesthe roju {cfg.reportTime} report, fee expiry, pending fee reminders vastayi.
+          When on, you get the daily {cfg.reportTime} report, fee expiry and pending fee reminders.
         </p>
         <p className="text-xs text-slate-500">
-          Report time ki app open unte banner + notification vastundi, one tap tho WhatsApp ki pampachu.
-          App close unte WhatsApp automatic ga pampaledu — notification nunchi open chesi pampali.
+          At report time you get a banner and a notification, with one-tap WhatsApp sending.
+          If the app is closed, WhatsApp cannot be sent automatically — open the notification and send it.
         </p>
       </div>
 
       <div className="card p-5 space-y-3">
         <h3 className="font-display font-bold">Data & sync</h3>
         <div className="flex flex-wrap gap-2">
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPush)}><CloudUpload className="w-4 h-4" /> Cloud ki save</button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPull)}><CloudDownload className="w-4 h-4" /> Cloud nunchi techuko</button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPush)}><CloudUpload className="w-4 h-4" /> Save to cloud</button>
+          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPull)}><CloudDownload className="w-4 h-4" /> Load from cloud</button>
           <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-backup-${todayStr()}.json`, JSON.stringify(getState(), null, 2), 'application/json')}>
             <Download className="w-4 h-4" /> Backup JSON
           </button>
@@ -1131,15 +1131,15 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
               const parsed = JSON.parse(await f.text());
               if (!Array.isArray(parsed.seats) || parsed.seats.length !== 100) throw new Error('bad');
               update((d) => { Object.assign(d, parsed); });
-              toast('Backup restore ayindi ✓');
-            } catch { toast('Backup file correct ga ledu'); }
+              toast('Backup restored ✓');
+            } catch { toast('That backup file is not valid'); }
             e.target.value = '';
           }} />
           <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}>
             <ClipboardList className="w-4 h-4" /> Sheets CSV export
           </button>
         </div>
-        <p className="text-xs text-slate-500">Google Sheets ki CSV import cheyachu (File → Import). Cloud sync Netlify lo save avuthundi.</p>
+        <p className="text-xs text-slate-500">You can import the CSV into Google Sheets (File → Import). Cloud sync is saved on Netlify.</p>
       </div>
 
       <button className="btn-ghost !text-rose-700 flex items-center gap-2" onClick={() => { logoutStandalone(); onLock(); }}>
@@ -1172,7 +1172,7 @@ export default function App() {
         const key = todayStr();
         if (notifiedRef.current !== key) {
           notifiedRef.current = key;
-          void showNotification('Radha Study Hall', '🕘 Ivala report ready. WhatsApp ki pampadaniki app open chey.');
+          void showNotification('Radha Study Hall', '🕘 Today\'s report is ready. Open the app to send it on WhatsApp.');
         }
       } else setReportBanner(false);
     };
@@ -1238,8 +1238,8 @@ export default function App() {
             className="w-full text-left rounded-[22px] p-4 mb-4 text-white hero-grad depth rise flex items-center gap-3">
             <span className="text-2xl">🕘</span>
             <span className="flex-1">
-              <b className="font-display">Ivala report time ayindi!</b>
-              <span className="block text-xs text-emerald-100">Report ready — WhatsApp ki pampadaniki tap chey</span>
+              <b className="font-display">It's time for today's report!</b>
+              <span className="block text-xs text-emerald-100">Report ready — tap to send it on WhatsApp</span>
             </span>
             <ChevronRight className="w-5 h-5" />
           </button>

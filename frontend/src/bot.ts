@@ -6,7 +6,8 @@
  *  - An action is confirmed ONLY after it was executed on the store,
  *    and the reply says exactly what changed.
  *  - The user's name is learned from chat, never assumed.
- *  - No markdown asterisks. Telugu transliteration + English mix.
+ *  - No markdown asterisks. Replies in English; understands Telugu
+ *    transliteration input too.
  *  - General questions go to the Gemini function with a store summary;
  *    if that is unavailable, deepuu says so honestly.
  */
@@ -100,7 +101,7 @@ function draftNotice(text: string, lower: string): BotReply {
   const notice = [
     '📢 RADHA STUDY HALL – OFFICIAL NOTICE',
     `📅 ${nice}`,
-    shift ? `🕐 ${shift[0].toUpperCase() + shift.slice(1)} shift students ki ee notice varthisthundi.` : '',
+    shift ? `🕐 This notice applies to ${shift[0].toUpperCase() + shift.slice(1)} shift students.` : '',
     '',
     `Topic: ${topic}`,
     '',
@@ -112,7 +113,7 @@ function draftNotice(text: string, lower: string): BotReply {
     d.notices.unshift({ id: uid('notice'), date, shift: shift ?? undefined, topic, body: notice, createdAt: new Date().toISOString() });
   });
   return {
-    reply: `✍️ Notice ready${name(getState())}, chudu:\n\n${notice}\n\nCopy button tho WhatsApp lo paste cheyachu. Edaina marchala?`,
+    reply: `✍️ Your notice is ready${name(getState())}:\n\n${notice}\n\nYou can copy it into WhatsApp. Want anything changed?`,
     changed: true,
   };
 }
@@ -127,16 +128,16 @@ export function handleLocally(rawText: string): BotReply | null {
 
   // Name teaching / correction
   if (learned && /(peru|name|call me|kaadhu|kadu)/.test(lower) && !isQuestion(lower)) {
-    return { reply: `Sare ${learned}, gurthu pettukunna ✓ Inka ninnu ${learned} ane pilustha.`, changed: true };
+    return { reply: `Got it, ${learned} — I'll remember that ✓ I'll call you ${learned} from now on.`, changed: true };
   }
   if (/(ni peru|nee peru|your name)/.test(lower)) {
-    return { reply: `Na peru deepuu 😊 Nee study hall assistant ni.`, changed: false };
+    return { reply: `My name is deepuu 😊 I'm your study hall assistant.`, changed: false };
   }
   if (/(na peru enti|what is my name)/.test(lower)) {
     return {
       reply: s.userName
-        ? `Nee peru ${s.userName} 😊`
-        : `Nuvvu inka nee peru cheppaledu naaku. Cheppu, gurthu pettukunta.`,
+        ? `Your name is ${s.userName} 😊`
+        : `You haven't told me your name yet. Tell me and I'll remember it.`,
       changed: false,
     };
   }
@@ -144,7 +145,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Greeting
   if (/^(hi|hii+|hello|hey+|namaste)\b/.test(lower) && text.length < 40) {
     return {
-      reply: `Heyy${name(s)} 👋 Nenu deepuu, nee study hall chusukuntunna.\n\nEm cheyamantav? Students/fees/attendance adugu, admission leda fee update cheppu record chestha, seat/repair issue unte cheppu, notice kavala draft chestha.\n\nCheppu, em pani undi?`,
+      reply: `Hey${name(s)} 👋 I'm deepuu, looking after your study hall.\n\nWhat would you like to do? Ask about students, fees or attendance, tell me an admission or fee update to record, report a seat or repair issue, or ask me to draft a notice.`,
       changed: false,
     };
   }
@@ -152,7 +153,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Excel bulk upload help
   if (/(excel|sheet upload|bulk)/.test(lower)) {
     return {
-      reply: `Seating page ki vellu${name(s)} 📊 Akkada "Template download" chesi, peru lu fill chesi, "Excel upload" chey. Preview chupisthundi — confirm cheste seating motham okesari update avuthundi. Name empty unte aa seat vacate avuthundi.`,
+      reply: `Go to the Seating page${name(s)} 📊 Download the template, fill in the names, then use "Excel upload". You'll see a preview first — seating updates all at once when you confirm. An empty name vacates that seat.`,
       changed: false,
     };
   }
@@ -160,7 +161,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Capabilities
   if (/(what can you do|em cheyagalaru|emi cheyagalaru|help)/.test(lower)) {
     return {
-      reply: `Cheppu${name(s)}, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance record chestha\n• Seat assign, vacate chestha — bulk ga kavali ante Seating page lo Excel upload chey, motham okesari update avuthundi\n• Repairs, waitlist, expenses log chestha, notices draft chestha\n• Nuvvu cheppina peru mariyu rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`,
+      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data\n• Record admissions, fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
       changed: false,
     };
   }
@@ -170,15 +171,15 @@ export function handleLocally(rawText: string): BotReply | null {
   if (teach) {
     const content = teach[1].trim();
     update((d) => { d.memories.unshift({ id: uid('mem'), title: content.slice(0, 40), content, learnedAt: new Date().toISOString() }); logActivity(d, `Memory learned: ${content}`); });
-    return { reply: `Sare${name(s)}, gurthu pettukunna ✓ "${content}"`, changed: true };
+    return { reply: `Got it${name(s)}, I'll remember that ✓ "${content}"`, changed: true };
   }
 
   // Waitlist add: "Ravi ni waitlist lo add chey, AC kavali" / question
   if (/waitlist|waiting list/.test(lower)) {
     if (isQuestion(lower) || /(entha|enni|eni|evaru|\blist\b)/.test(lower)) {
-      if (!s.waitlist.length) return { reply: `Waitlist lo evaru leru${name(s)}.`, changed: false };
+      if (!s.waitlist.length) return { reply: `The waitlist is empty${name(s)}.`, changed: false };
       const list = s.waitlist.slice(0, 15).map((w, i) => `${i + 1}. ${w.name} (${w.preferredZone === 'NON_AC' ? 'Non-AC' : w.preferredZone})`).join('\n');
-      return { reply: `Waitlist lo ${s.waitlist.length} mandi unnaru${name(s)}:\n${list}`, changed: false };
+      return { reply: `There are ${s.waitlist.length} people on the waitlist${name(s)}:\n${list}`, changed: false };
     }
     const nameHit = text.match(/^([A-Za-z][A-Za-z ]{1,30}?)\s+(?:ni\s+)?(?:waitlist|waiting)/i) ||
       text.match(/(?:add|cherchu)\s+([A-Za-z][A-Za-z ]{1,30}?)\s+(?:to|ki|waitlist)/i);
@@ -186,15 +187,15 @@ export function handleLocally(rawText: string): BotReply | null {
       const who = nameHit[1].trim();
       const zone = /non[- ]?ac/.test(lower) ? 'NON_AC' as const : /\bac\b/.test(lower) ? 'AC' as const : 'ANY' as const;
       update((d) => { d.waitlist.push({ id: uid('wl'), name: who, preferredZone: zone, preferredShift: shiftIn(lower) ?? 'full', createdAt: todayStr() }); logActivity(d, `Waitlist: ${who} added`); });
-      return { reply: `✅ ${who} ni waitlist lo add chesa${name(s)} (${zone === 'NON_AC' ? 'Non-AC' : zone}). Waitlist ippudu ${getState().waitlist.length} mandi.`, changed: true };
+      return { reply: `✅ Added ${who} to the waitlist${name(s)} (${zone === 'NON_AC' ? 'Non-AC' : zone}). The waitlist now has ${getState().waitlist.length} people.`, changed: true };
     }
-    return { reply: `Waitlist ki peru cheppu${name(s)} — example: "Ravi ni waitlist lo add chey, AC kavali".`, changed: false };
+    return { reply: `Tell me who to add to the waitlist${name(s)} — for example: "Add Ravi to the waitlist, AC preferred".`, changed: false };
   }
 
   // Expense add: "electricity bill 4200 expense add chey" / question
   if (/(expense|kharchu|bill katt|rent katt)/.test(lower)) {
     if (isQuestion(lower) || /(entha|enni|total)/.test(lower)) {
-      return { reply: `Ee month expenses ${inr(st.monthExpenses)}${name(s)}. Collection ${inr(st.monthFees)}, net ${inr(st.monthNet)}.`, changed: false };
+      return { reply: `This month's expenses are ${inr(st.monthExpenses)}${name(s)}. Collections ${inr(st.monthFees)}, net ${inr(st.monthNet)}.`, changed: false };
     }
     const amount = amountIn(text);
     if (amount) {
@@ -203,9 +204,9 @@ export function handleLocally(rawText: string): BotReply | null {
         /water|clean/.test(lower) ? 'Water & Cleaning' : /salary|staff/.test(lower) ? 'Staff Salary' :
         /repair|maintenance/.test(lower) ? 'Maintenance' : 'Other';
       update((d) => { d.expenses.unshift({ id: uid('exp'), date: todayStr(), category, description: text, amount, paidVia: /upi/.test(lower) ? 'UPI' : /bank/.test(lower) ? 'Bank' : 'Cash' }); logActivity(d, `Expense: ${category} ${inr(amount)}`); });
-      return { reply: `✅ Expense record chesa${name(s)}: ${category} ${inr(amount)}. Ee month total expenses ${inr(deriveStats(getState()).monthExpenses)}.`, changed: true };
+      return { reply: `✅ Expense recorded${name(s)}: ${category} ${inr(amount)}. Total expenses this month: ${inr(deriveStats(getState()).monthExpenses)}.`, changed: true };
     }
-    return { reply: `Expense amount cheppu${name(s)} — example: "electricity bill 4200 expense add chey".`, changed: false };
+    return { reply: `Tell me the expense amount${name(s)} — for example: "Add electricity bill expense 4200".`, changed: false };
   }
 
   // Notice drafting
@@ -215,7 +216,7 @@ export function handleLocally(rawText: string): BotReply | null {
 
   // Today report
   if (/(report|daily report|8 ?pm report|9 ?pm report|report pampu)/.test(lower) && (isQuestion(lower) || /(generate|chey|ivvu|kavali|draft|pampu)/.test(lower))) {
-    return { reply: buildTodayReport(s) + '\n\nReports page lo WhatsApp ki pampachu, copy kuda cheyachu.', changed: false };
+    return { reply: buildTodayReport(s) + '\n\nYou can send or copy this from the Reports page.', changed: false };
   }
 
   /* -------- actions (executed, then confirmed) -------- */
@@ -227,10 +228,10 @@ export function handleLocally(rawText: string): BotReply | null {
     if (seat?.student) {
       const who = seat.student.name;
       update((d) => { findSeat(d, seat.code)!.student = null; });
-      return { reply: `✅ ${seat.code} seat vacate chesa${name(s)}. ${who} record teesesa, seat ippudu empty.`, changed: true };
+      return { reply: `✅ Seat ${seat.code} vacated${name(s)}. ${who}'s record was removed and the seat is now empty.`, changed: true };
     }
-    if (seat) return { reply: `${seat.code} seat already empty${name(s)}, evaru leru andulo. Em change cheyaledu.`, changed: false };
-    return { reply: `E seat vacate cheyalo cheppu${name(s)} — example: "AC-12 vacate chey".`, changed: false };
+    if (seat) return { reply: `Seat ${seat.code} is already empty${name(s)}. Nothing was changed.`, changed: false };
+    return { reply: `Tell me which seat to vacate${name(s)} — for example: "Vacate AC-12".`, changed: false };
   }
 
   // Repair log: "seat AC-12 light flicker avuthundi, repair log chey"
@@ -252,7 +253,7 @@ export function handleLocally(rawText: string): BotReply | null {
       });
     });
     return {
-      reply: `🛠️ Repair log chesa${name(s)}: ${item} — ${location}.\nDetail: "${detail}"\nRepairs page lo kanipisthundi, open repairs ippudu ${getState().repairs.filter((r) => r.status === 'OPEN').length}.`,
+      reply: `🛠️ Repair logged${name(s)}: ${item} — ${location}.\nDetail: "${detail}"\nIt's on the Repairs page. Open repairs now: ${getState().repairs.filter((r) => r.status === 'OPEN').length}.`,
       changed: true,
     };
   }
@@ -271,7 +272,7 @@ export function handleLocally(rawText: string): BotReply | null {
       });
       const a = deriveStats(getState()).todayAttendance;
       return {
-        reply: `✅ ${shift} attendance ${count} ga record chesa${name(s)}. Ivala — Morning: ${a.morning}, Afternoon: ${a.afternoon}, Evening: ${a.evening}.`,
+        reply: `✅ ${shift[0].toUpperCase() + shift.slice(1)} attendance recorded as ${count}${name(s)}. Today — Morning: ${a.morning}, Afternoon: ${a.afternoon}, Evening: ${a.evening}.`,
         changed: true,
       };
     }
@@ -301,12 +302,12 @@ export function handleLocally(rawText: string): BotReply | null {
       const t = deriveStats(getState()).todayFees;
       return {
         reply: seat
-          ? `✅ ${seat.student!.name} (${seat.code}) fee ${inr(amount)} record chesa${name(s)}. Status PAID, expiry ${addDays(todayStr(), 30)} varaku. Ivala total collection ${inr(t.total)} (${t.count} payments).`
-          : `✅ Fee collection ${inr(amount)} record chesa${name(s)}. Ivala total ${inr(t.total)} (${t.count} payments). Student peru/seat chepthe valla status kuda PAID ga marchutha.`,
+          ? `✅ Fee of ${inr(amount)} recorded for ${seat.student!.name} (${seat.code})${name(s)}. Status is PAID, valid until ${addDays(todayStr(), 30)}. Today's total collection: ${inr(t.total)} (${t.count} payments).`
+          : `✅ Fee collection of ${inr(amount)} recorded${name(s)}. Today's total: ${inr(t.total)} (${t.count} payments). Tell me the student name or seat and I'll mark their status PAID too.`,
         changed: true,
       };
     }
-    return { reply: `Entha fee collect ayindo cheppu${name(s)} — example: "Kavya 1500 fee kattindi".`, changed: false };
+    return { reply: `Tell me how much fee was collected${name(s)} — for example: "Kavya paid 1500 fee".`, changed: false };
   }
 
   // Admission: "Kavya AC-12 seat ki join ayindi, fee 1500" / "add Ravi to NA-05"
@@ -318,9 +319,9 @@ export function handleLocally(rawText: string): BotReply | null {
       text.match(/([A-Za-z][A-Za-z ]{1,30}?)\s+(?:join|admission)/i);
     if (code && nameHit) {
       const seat = findSeat(s, code);
-      if (!seat) return { reply: `${code} ane seat ledu${name(s)}. AC-01 nunchi AC-55, NA-01 nunchi NA-45 varake unnayi.`, changed: false };
-      if (seat.student && !/(shared|dual|second|rendova|share)/.test(lower)) return { reply: `${code} seat lo already ${seat.student.name} unnaru${name(s)}. Shared seat ga add cheyali ante "shared" ani cheppu, leda vere seat cheppu. Em change cheyaledu.`, changed: false };
-      if (seat.student && seat.student2) return { reply: `${code} seat lo already iddaru unnaru${name(s)} (${seat.student.name}, ${seat.student2.name}). Inka place ledu.`, changed: false };
+      if (!seat) return { reply: `There is no seat ${code}${name(s)}. Seats run from AC-01 to AC-55 and NA-01 to NA-45.`, changed: false };
+      if (seat.student && !/(shared|dual|second|rendova|share)/.test(lower)) return { reply: `Seat ${code} already has ${seat.student.name}${name(s)}. Say "shared" to add as a shared seat, or choose another seat. Nothing was changed.`, changed: false };
+      if (seat.student && seat.student2) return { reply: `Seat ${code} already has two students${name(s)} (${seat.student.name}, ${seat.student2.name}). There is no room for another.`, changed: false };
       const fee = amountIn(text) ?? 0;
       const studentName = nameHit[1].trim().replace(/\s+/g, ' ');
       const asSecond = Boolean(seat.student);
@@ -336,32 +337,32 @@ export function handleLocally(rawText: string): BotReply | null {
         logActivity(d, `Admission: ${studentName} → ${code}${asSecond ? ' (shared)' : ''}`);
       });
       return {
-        reply: `✅ ${studentName} ni ${code} seat ki${asSecond ? ' shared ga' : ''} add chesa${name(s)}. Fee ${inr(fee)}, status ${fee > 0 && /(paid|katt)/.test(lower) ? 'PAID' : 'PENDING'}, expiry ${addDays(todayStr(), 30)}. Active students ippudu ${deriveStats(getState()).totalStudents}.`,
+        reply: `✅ ${studentName} added to seat ${code}${asSecond ? ' as a shared seat' : ''}${name(s)}. Fee ${inr(fee)}, status ${fee > 0 && /(paid|katt)/.test(lower) ? 'PAID' : 'PENDING'}, expiry ${addDays(todayStr(), 30)}. Active students now: ${deriveStats(getState()).totalStudents}.`,
         changed: true,
       };
     }
-    return { reply: `Admission ki student peru + seat cheppu${name(s)} — example: "Kavya AC-12 seat ki join ayindi, fee 1500".`, changed: false };
+    return { reply: `For an admission, tell me the student name and seat${name(s)} — for example: "Kavya joined seat AC-12, fee 1500".`, changed: false };
   }
 
   /* -------- exact data answers -------- */
   if (isQuestion(lower) || /(entha|enni|eni\b|how many|how much|chair|seating|non[- ]?ac)/.test(lower)) {
     if (/(pending|due|kattaledu|overdue)/.test(lower) && /(fee|student|evaru|who)/.test(lower)) {
       const pending = s.seats.filter((x) => x.student?.feeStatus === 'PENDING');
-      if (!pending.length) return { reply: `Fee pending evaru leru${name(s)} 🎉 Andaru paid.`, changed: false };
+      if (!pending.length) return { reply: `No pending fees${name(s)} 🎉 Everyone has paid.`, changed: false };
       const list = pending.slice(0, 15).map((x) => `• ${x.student!.name} (${x.code}) — ${inr(x.student!.feeAmount)}`).join('\n');
-      return { reply: `Fee pending ${pending.length} mandi unnaru${name(s)}, total ${inr(st.pendingFeeAmount)}:\n${list}`, changed: false };
+      return { reply: `${pending.length} students have pending fees${name(s)}, totalling ${inr(st.pendingFeeAmount)}:\n${list}`, changed: false };
     }
     if (/(fee|collection|collect)/.test(lower)) {
-      return { reply: `Ivala fees collection ${inr(st.todayFees.total)} (${st.todayFees.count} payments)${name(s)}. Pending: ${st.pendingFeeCount} mandi, ${inr(st.pendingFeeAmount)}.`, changed: false };
+      return { reply: `Fees collected today: ${inr(st.todayFees.total)} (${st.todayFees.count} payments)${name(s)}. Pending: ${st.pendingFeeCount} students, ${inr(st.pendingFeeAmount)}.`, changed: false };
     }
     if (/(attendance|vaccharu|present)/.test(lower)) {
       const a = st.todayAttendance;
-      return { reply: `Ivala attendance${name(s)} — Morning: ${a.morning}, Afternoon: ${a.afternoon}, Evening: ${a.evening}.`, changed: false };
+      return { reply: `Today's attendance${name(s)} — Morning: ${a.morning}, Afternoon: ${a.afternoon}, Evening: ${a.evening}.`, changed: false };
     }
     if (/(repair|issue|problem)/.test(lower)) {
       const open = s.repairs.filter((r) => r.status === 'OPEN');
-      if (!open.length) return { reply: `Open repairs em levu${name(s)} ✓`, changed: false };
-      return { reply: `Open repairs ${open.length} unnayi${name(s)}:\n${open.slice(0, 10).map((r) => `• ${r.title} (${r.location}) — ${r.detail}`).join('\n')}`, changed: false };
+      if (!open.length) return { reply: `No open repairs${name(s)} ✓`, changed: false };
+      return { reply: `There are ${open.length} open repairs${name(s)}:\n${open.slice(0, 10).map((r) => `• ${r.title} (${r.location}) — ${r.detail}`).join('\n')}`, changed: false };
     }
     if (/(seat|chair|seating|empty|khali|vacant|non[- ]?ac|\bac\b)/.test(lower)) {
       const emptyAc = s.seats.filter((x) => x.zone === 'AC' && !x.student).map((x) => x.code);
@@ -369,19 +370,19 @@ export function handleLocally(rawText: string): BotReply | null {
       const asksNonAc = /non[- ]?ac/.test(lower);
       const asksAcOnly = !asksNonAc && /\bac\b/.test(lower);
       if (asksNonAc && !/\bac\b/.test(lower.replace(/non[- ]?ac/g, ''))) {
-        return { reply: `Non-AC seats ${st.naTotal} unnayi${name(s)}. Empty ippudu ${emptyNa.length}.\nEmpty: ${emptyNa.slice(0, 12).join(', ') || 'levu'}${emptyNa.length > 12 ? '…' : ''}`, changed: false };
+        return { reply: `There are ${st.naTotal} Non-AC seats${name(s)}. Empty right now: ${emptyNa.length}.\nEmpty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`, changed: false };
       }
       if (asksAcOnly) {
-        return { reply: `AC seats ${st.acTotal} unnayi${name(s)}. Empty ippudu ${emptyAc.length}.\nEmpty: ${emptyAc.slice(0, 12).join(', ') || 'levu'}${emptyAc.length > 12 ? '…' : ''}`, changed: false };
+        return { reply: `There are ${st.acTotal} AC seats${name(s)}. Empty right now: ${emptyAc.length}.\nEmpty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}`, changed: false };
       }
       return {
-        reply: `Total seats ${st.totalSeats} unnayi${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty ippudu ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${emptyAc.slice(0, 12).join(', ') || 'levu'}${emptyAc.length > 12 ? '…' : ''}\nNon-AC empty: ${emptyNa.slice(0, 12).join(', ') || 'levu'}${emptyNa.length > 12 ? '…' : ''}`,
+        reply: `There are ${st.totalSeats} seats in total${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty right now: ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}\nNon-AC empty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`,
         changed: false,
       };
     }
     if (/(student|admission|occupancy|entha mandi)/.test(lower)) {
       return {
-        reply: `Active students ${st.totalStudents} mandi unnaru${name(s)} (AC seats ${st.acOccupied}/${st.acTotal}, Non-AC seats ${st.naOccupied}/${st.naTotal}). Ivala kotta admissions ${st.todayAdmissions}. Empty seats ${st.empty}.`,
+        reply: `There are ${st.totalStudents} active students${name(s)} (AC seats ${st.acOccupied}/${st.acTotal}, Non-AC seats ${st.naOccupied}/${st.naTotal}). New admissions today: ${st.todayAdmissions}. Empty seats: ${st.empty}.`,
         changed: false,
       };
     }
@@ -395,7 +396,7 @@ function systemPrompt(s: HallState): string {
   const memories = s.memories.map((m) => `- ${m.title}: ${m.content}`).join('\n');
   return [
     `You are deepuu, the friendly assistant inside the Radha Study Hall app.`,
-    `Talk warm and playful like a close friend. Default to Telugu transliteration mixed with English the way the user writes; if they write pure English, reply in friendly English with a light Telugu touch. Short replies, 1-4 lines unless asked for more. No markdown asterisks, no headings.`,
+    `Talk warm and playful like a close friend, always in clear English. The user may write Telugu transliteration — understand it, but reply in English. Only if they write in Telugu script may you reply in Telugu script. Short replies, 1-4 lines unless asked for more. No markdown asterisks, no headings.`,
     s.userName
       ? `The user's name is ${s.userName}. Call them ${s.userName} naturally, not in every line.`
       : `You do not know the user's name yet. Never assume one; if it comes up, ask.`,
@@ -433,7 +434,7 @@ export async function chat(rawText: string): Promise<BotReply> {
   } catch { /* fall through */ }
 
   return {
-    reply: `Ardham ayindi${name(s)}, kani deeniki na daggara saraina answer ledu ippudu 🙈 Students/fees/attendance adugu, leda admission/fee/repair update cheppu, nenu record chestha.`,
+    reply: `I understand${name(s)}, but I don't have a good answer for that right now 🙈 Ask me about students, fees or attendance, or tell me an admission, fee or repair update and I'll record it.`,
     changed: false,
   };
 }

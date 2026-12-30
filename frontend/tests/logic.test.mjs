@@ -30,7 +30,7 @@ check('fresh state has 100 empty seats, zero counts', () => {
 // 2. name learning, never assumed
 check('name question before teaching is honest', () => {
   const r = bot.handleLocally('na peru enti?');
-  assert.match(r.reply, /cheppaledu/);
+  assert.match(r.reply, /haven't told me your name/);
 });
 check('name correction is learned', () => {
   const r = bot.handleLocally('deepthi , nithinuu kaadhu');
@@ -52,13 +52,13 @@ check('admission adds student to seat', () => {
 check('admission to occupied seat is refused honestly', () => {
   const r = bot.handleLocally('Ravi AC-12 seat ki join ayadu, fee 1200');
   assert.equal(r.changed, false);
-  assert.match(r.reply, /already Kavya/);
+  assert.match(r.reply, /already has Kavya/);
 });
 
 // 4. data answers match the store exactly
 check('student count answer is derived, not invented', () => {
   const r = bot.handleLocally('students entha mandi unnaru?');
-  assert.match(r.reply, /Active students 1 mandi/);
+  assert.match(r.reply, /1 active students/);
   assert.doesNotMatch(r.reply, /\*/);
 });
 check('pending fee list is exact', () => {
@@ -157,14 +157,14 @@ check('v1 migration imports real records only', () => {
 check('waitlist add + list via bot', () => {
   store.__resetStore(); backing.clear(); store.getState();
   let r = bot.handleLocally('Ravi ni waitlist lo add chey, AC kavali');
-  assert.match(r.reply, /waitlist lo add chesa/);
+  assert.match(r.reply, /Added Ravi to the waitlist/);
   r = bot.handleLocally('waitlist lo evaru unnaru?');
   assert.match(r.reply, /Ravi/);
   assert.equal(store.deriveStats(store.getState()).waitlistCount, 1);
 });
 check('expense add + month net via bot', () => {
   let r = bot.handleLocally('electricity bill 4200 expense add chey');
-  assert.match(r.reply, /Expense record chesa/);
+  assert.match(r.reply, /Expense recorded/);
   const st = store.deriveStats(store.getState());
   assert.equal(st.monthExpenses, 4200);
   r = bot.handleLocally('ee month expenses entha?');
@@ -172,19 +172,19 @@ check('expense add + month net via bot', () => {
 });
 check('teach memory via bot', () => {
   const r = bot.handleLocally('gurthu pettuko: Sunday hall 2pm varake');
-  assert.match(r.reply, /gurthu pettukunna/);
+  assert.match(r.reply, /I'll remember that/);
   assert.equal(store.getState().memories.length, 1);
 });
 check('dual/shared seat admission', () => {
   bot.handleLocally('Kavya AC-12 seat ki join ayindi, fee 1500');
   let r = bot.handleLocally('Ananya AC-12 seat ki shared ga join ayindi, fee 800');
-  assert.match(r.reply, /shared ga add chesa/);
+  assert.match(r.reply, /shared seat/);
   const st = store.deriveStats(store.getState());
   assert.equal(st.totalStudents, 2);
   assert.equal(st.occupied, 1);
   assert.equal(st.dualSeats, 1);
   r = bot.handleLocally('students entha mandi unnaru?');
-  assert.match(r.reply, /Active students 2 mandi/);
+  assert.match(r.reply, /2 active students/);
 });
 check('report pampu prepares report with month P&L', () => {
   const r = bot.handleLocally('report pampu');
@@ -357,5 +357,16 @@ check('v2 store upgrade to v3', () => {
   });
 }
 
+
+// English everywhere: bot replies must not contain Telugu transliteration markers
+check('bot replies are in English', () => {
+  const markers = /\b(chey|cheppu|unnayi|unnaru|mandi|kavali|ayindi|pampu|chudu|gurthu|nenu|ivala|repu|ledu|levu|chestha|adugu|ippudu|motham|leda|chesa|peru)\b/i;
+  for (const q of ['hi deepuu', 'eni chairs unayi', 'Non-AC eni', 'ni peru enti',
+                   'students entha mandi unnaru?', 'ivala fees entha?', 'what can you do?']) {
+    const r = bot.handleLocally(q);
+    assert.ok(r, `no reply for ${q}`);
+    assert.doesNotMatch(r.reply, markers, `Telugu marker in reply to "${q}": ${r.reply}`);
+  }
+});
 
 console.log(`\nAll ${passed} checks passed.`);
