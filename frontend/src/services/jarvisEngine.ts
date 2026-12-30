@@ -241,8 +241,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     return {
       messageId: 'msg-' + Date.now(),
       reply: telugu
-        ? `Nenu Radha Study Hall management ki help chestha:\n• Students, seats, fees, attendance gurinchi real data tho answer istha\n• Admission / fee collection / attendance updates record chestha\n• Seat assign, vacate, move lanti panulu chestha\n• Notices mariyu WhatsApp messages draft chestha\n• Rules gurthu pettukunta ("remember that..." ani cheppandi)\n\nAdagandi, nenu answer istha.`
-        : `I help manage Radha Study Hall:\n• Answer questions about students, seats, fees and attendance using live app data\n• Record admissions, fee collections and attendance updates\n• Assign, vacate or move seats\n• Draft notices and WhatsApp messages\n• Remember rules you teach me ("remember that...")\n\nAsk me anything about the hall.`,
+        ? `Cheppu nithinuuu, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance updates record chestha\n• Seat assign, vacate, move chestha\n• Notices, WhatsApp messages draft chestha\n• Nuvvu cheppina rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`
+        : `Cheppu nithinuuu 😄 I look after your study hall:\n• Students, seats, fees, attendance — answers from live data\n• Record admissions, fee collections and attendance\n• Assign, vacate or move seats\n• Draft notices and WhatsApp messages\n• Remember rules you teach me\n\nEm kavalo adugu, chesestha.`,
       intent: 'CAPABILITIES',
       isCorrection: false,
       extracted: {},
@@ -257,8 +257,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     const lines: string[] = [];
     if (/(fee|paid|kattaru|kattina|collection)/.test(lower)) {
       lines.push(telugu
-        ? `Ivala fee kattina students: ${stats.todayFeePaidCount} (total ₹${stats.todayFeeCollected.toLocaleString()} collect ayindi).`
-        : `Students who paid fees today: ${stats.todayFeePaidCount} (₹${stats.todayFeeCollected.toLocaleString()} collected).`);
+        ? `Ivala fee kattina vallu ${stats.todayFeePaidCount} mandi nithinuuu, total ₹${stats.todayFeeCollected.toLocaleString()} collect ayindi.`
+        : `${stats.todayFeePaidCount} students paid today nithinuuu, ₹${stats.todayFeeCollected.toLocaleString()} collected.`);
     }
     if (/(attendance|vaccharu|present)/.test(lower)) {
       lines.push(telugu
@@ -267,8 +267,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     }
     if (/(student|seat|occupancy|admission|entha|enni)/.test(lower) || lines.length === 0) {
       lines.push(telugu
-        ? `Active students: ${stats.totalActiveStudents}. Ivala kotta admissions: ${stats.todayNewAdmissions}.`
-        : `Active students: ${stats.totalActiveStudents}. New admissions today: ${stats.todayNewAdmissions}.`);
+        ? `Active students ${stats.totalActiveStudents} mandi unnaru nithinuuu. Ivala kotta admissions ${stats.todayNewAdmissions}.`
+        : `Active students: ${stats.totalActiveStudents} nithinuuu. New admissions today: ${stats.todayNewAdmissions}.`);
     }
     return {
       messageId: 'msg-' + Date.now(),
@@ -666,16 +666,11 @@ function handleJarvisGeneralChat(text: string, lower: string): ChatResponse {
   if (isGreeting) {
     return {
       messageId: 'msg-' + Date.now(),
-      reply: `👋 **Good day, Commander! Radha Jarvis 2.0 is online.**
+      reply: `Heyy nithinuuu 👋 Nenu ikkade, nee study hall chusukuntunna.
 
-I am your autonomous study hall copilot. Here is what I can do for you:
-• **Autonomous Memory:** Tell me anything to remember (*"Remember that Wi-Fi password is radha@2026"*).
-• **Operations & Reports:** Log admissions, fee collections, shift turnout, or facility repairs.
-• **Drafting:** Ask me to *"Draft a notice about quiet hours"* or *"Fee reminder message"*.
-• **Strategic Guidance:** Ask *"How can I increase revenue?"* or *"Power saving ideas"*.
-• **Mobile Hourly Alerts:** I monitor Radha Study Hall 24/7 with hourly mobile notifications.
+Em cheyamantav? Students/fees/attendance adugu, leda admission/fee update cheppu record chestha, seat change cheyamanna chestha, notice draft cheyamanna chestha.
 
-What would you like me to handle right now?`,
+Cheppu, em pani undi?`,
       intent: 'GREETING',
       isCorrection: false,
       extracted: {},
@@ -685,16 +680,9 @@ What would you like me to handle right now?`,
 
   return {
     messageId: 'msg-' + Date.now(),
-    reply: `🤖 **Radha Jarvis Intelligence Response:**
+    reply: `Ardham ayindi nithinuuu, kani deeniki na daggara saraina answer ledu ippudu 🙈
 
-I have processed your instruction:
-*"${text}"*
-
-• **Autonomous Status:** Ready to execute.
-• **Memory Indexed:** ${memories.length} rules, contacts & policies active.
-• **Study Hall Status:** ${getLocalDashboardStats().totalActiveStudents} Active Students, all systems operational.
-
-💡 *You can command me to draft WhatsApp notices, give revenue advice, calculate profits, create staff checklists, or remember any new operational rule!*`,
+Nenu students, seats, fees, attendance gurinchi correct ga cheptha, updates record chestha, notices draft chestha. Ala adigi chudu, ventane answer istha.`,
     intent: 'GENERAL_CHAT',
     isCorrection: false,
     extracted: {},
