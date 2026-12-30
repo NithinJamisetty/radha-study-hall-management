@@ -373,7 +373,7 @@ check('bot replies are in English', () => {
 // with stubbed doc store) + shared session verification for ai/cloud/push.
 const acheck = async (label, fn) => { await fn(); passed++; console.log('ok -', label); };
 const nodeCrypto = await import('node:crypto');
-const { createAuthHandler } = await import('../netlify/functions/auth.mjs');
+const { createAuthHandler, default: authDefaultExport } = await import('../netlify/functions/auth.mjs');
 const shared = await import('../netlify/functions/lib/shared.mjs');
 
 const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
@@ -394,13 +394,18 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
   const readDoc = async (k, fb = null) => (docs.has(k) ? structuredClone(docs.get(k)) : fb);
   const writeDoc = async (k, v) => { docs.set(k, structuredClone(v)); };
   const sleeps = [];
-  const handler = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async (ms) => { sleeps.push(ms); } });
-  const ev = (method, path, body, headers = {}) => ({
-    httpMethod: method,
-    path: `/.netlify/functions/auth${path}`,
-    headers: { host: 'radha.example', origin: 'https://radha.example', ...headers },
-    body: body ? JSON.stringify(body) : undefined
-  });
+  // v2 handler: drive it with Request objects; wrap the Response back into
+  // { statusCode, body, headers } so the assertions below stay readable.
+  const wrapAuth = (h) => async (req) => {
+    const r = await h(req);
+    return { statusCode: r.status, body: await r.text(),
+      headers: { 'set-cookie': r.headers.get('set-cookie') || '' } };
+  };
+  const handler = wrapAuth(createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async (ms) => { sleeps.push(ms); } }));
+  const ev = (method, path, body, headers = {}) => new Request(
+    `https://radha.example/.netlify/functions/auth${path}`,
+    { method, headers: { origin: 'https://radha.example', ...headers },
+      body: body ? JSON.stringify(body) : undefined });
   const secret = [...nodeCrypto.randomBytes(32)].map((b) => B32[b % 32]).join('');
   const salt = nodeCrypto.randomBytes(16);
   const hash = nodeCrypto.pbkdf2Sync('correct-password', salt, 210000, 32, 'sha256');
@@ -420,18 +425,17 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     assert.equal(b.serverConfigured, false);
     assert.equal(b.authenticated, false);
   });
-  await acheck('server auth: connectLambda called with event, failure guarded', async () => {
-    const seen = [];
-    const h = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async () => {}, connect: (e) => seen.push(e) });
-    const event = ev('GET', '/status');
-    const r = await h(event);
-    assert.equal(r.statusCode, 200);
-    assert.equal(seen.length, 1);
-    assert.equal(seen[0], event);
-    const hThrow = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async () => {}, connect: () => { throw new Error('no blobs context'); } });
-    const r2 = await hThrow(ev('GET', '/status'));
-    assert.equal(r2.statusCode, 200);
-    assert.equal(JSON.parse(r2.body).setupRequired, true);
+  await acheck('server auth: v2 default export, Request in -> Response out', async () => {
+    assert.equal(typeof authDefaultExport, 'function');
+    const h = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async () => {} });
+    const r = await h(ev('GET', '/status'));
+    assert.ok(r instanceof Response);
+    assert.equal(r.status, 200);
+    assert.equal(r.headers.get('content-type'), 'application/json');
+    assert.equal(JSON.parse(await r.text()).setupRequired, true);
+    const opt = await h(ev('OPTIONS', '/status'));
+    assert.equal(opt.status, 204);
+    assert.equal(opt.headers.get('allow'), 'GET, POST, OPTIONS');
   });
   await acheck('server setup: cross-origin request refused, nothing saved', async () => {
     const r = await handler(ev('POST', '/setup', setupBody(), { origin: 'https://evil.example' }));
@@ -520,7 +524,7 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
       RADHA_ADMIN_PASS_HASH: `${salt.toString('base64')}:${hash.toString('base64')}`,
       RADHA_ADMIN_TOTP_SECRET: secret
     };
-    const h2 = createAuthHandler({ readDoc: async () => null, writeDoc, env, sleep: async () => {} });
+    const h2 = wrapAuth(createAuthHandler({ readDoc: async () => null, writeDoc, env, sleep: async () => {} }));
     const status = JSON.parse((await h2(ev('GET', '/status'))).body);
     assert.equal(status.serverConfigured, true);
     assert.equal(status.serverEnvConfigured, true);

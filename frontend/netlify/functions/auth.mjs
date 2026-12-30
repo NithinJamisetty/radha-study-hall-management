@@ -13,8 +13,12 @@
 //                    the supplied secret before saving, then sets the cookie
 //   POST /login   -> password (PBKDF2) + TOTP, sets signed session cookie
 //   POST /logout  -> clears the cookie
+//
+// Netlify Functions v2 handler (default-export Request -> Response, like
+// cloud.mjs): Blobs auto-connects in v2, unlike the Lambda-compat handler
+// where getStore() threw without a manual blobs connect and /status 500'd
+// once the RADHA_* env vars were removed.
 import crypto from 'node:crypto';
-import { connectLambda } from '@netlify/blobs';
 import {
   ADMIN_AUTH_DOC_KEY,
   SESSION_COOKIE_NAME,
@@ -102,30 +106,33 @@ function isValidB64OfLength(value, minBytes, maxBytes) {
 
 // Same check the ai/cloud/push Browser-Vault allowance uses: the request must
 // come from a page on this very site (stops drive-by setup from other sites).
-function isSameOrigin(event) {
-  const headers = event.headers || {};
-  const origin = headers.origin || headers.Origin || headers.referer || headers.Referer || '';
-  const host = headers.host || headers.Host || '';
-  if (!origin || !host) return false;
+function isSameOrigin(req) {
+  const origin = req.headers.get('origin') || req.headers.get('referer') || '';
+  if (!origin) return false;
   try {
-    return new URL(origin).host === host;
+    return new URL(origin).host === new URL(req.url).host;
   } catch {
     return false;
   }
 }
 
-function jsonResponse(statusCode, payload, extraHeaders = {}) {
-  return {
-    statusCode,
+// Empty body -> {}; malformed JSON throws (callers return the 400 shape).
+async function readJsonBody(req) {
+  const text = await req.text();
+  return text ? JSON.parse(text) : {};
+}
+
+function jsonResponse(status, payload, extraHeaders = {}) {
+  return new Response(JSON.stringify(payload), {
+    status,
     headers: {
       'content-type': 'application/json',
       'cache-control': 'no-store, no-cache, must-revalidate',
       'x-content-type-options': 'nosniff',
       'x-frame-options': 'DENY',
       ...extraHeaders
-    },
-    body: JSON.stringify(payload)
-  };
+    }
+  });
 }
 
 function sessionCookie(config, env, maxAgeSec) {
@@ -139,29 +146,21 @@ function sessionCookie(config, env, maxAgeSec) {
 const REMEMBER_MAX_AGE_SEC = 30 * 24 * 60 * 60;
 const SESSION_MAX_AGE_SEC = 12 * 60 * 60;
 
-// Injectable for tests: stub readDoc/writeDoc/env/sleep/connect, no Netlify needed.
+// Injectable for tests: stub readDoc/writeDoc/env/sleep, no Netlify needed.
+// Returns a v2 handler: async (req, context) => Response.
 export function createAuthHandler({
   readDoc = readCloudDoc,
   writeDoc = writeCloudDoc,
   env = process.env,
   sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
-  failureDelayMs = 600,
-  connect = connectLambda
+  failureDelayMs = 600
 } = {}) {
-  return async (event) => {
-    // Lambda-compat handler: Netlify Blobs needs connectLambda(event) before
-    // getStore() works (without RADHA_* env vars, config comes from Blobs).
-    // Guarded so tests/local runs without a blobs context still work.
-    try {
-      connect?.(event);
-    } catch {
-      /* no blobs context (tests/local) — readDoc/writeDoc handle fallback */
-    }
-    const path = event.path || '';
-    const method = (event.httpMethod || 'GET').toUpperCase();
+  return async (req, _context) => {
+    const path = new URL(req.url).pathname;
+    const method = req.method.toUpperCase();
 
     if (method === 'OPTIONS') {
-      return { statusCode: 204, headers: { allow: 'GET, POST, OPTIONS' }, body: '' };
+      return new Response(null, { status: 204, headers: { allow: 'GET, POST, OPTIONS' } });
     }
 
     let config;
@@ -185,7 +184,7 @@ export function createAuthHandler({
           totpEnabled: true
         });
       }
-      const cookieHeader = event.headers?.cookie || event.headers?.Cookie || '';
+      const cookieHeader = req.headers.get('cookie') || '';
       const authedUser = verifySessionToken(
         getSessionCookieToken(cookieHeader),
         getSessionSigningSecret(config, env)
@@ -202,7 +201,7 @@ export function createAuthHandler({
     }
 
     if (method === 'POST' && path.endsWith('/setup')) {
-      if (!isSameOrigin(event)) {
+      if (!isSameOrigin(req)) {
         return jsonResponse(403, {
           error: 'Setup must be done from the Radha Study Hall website itself.'
         });
@@ -213,7 +212,7 @@ export function createAuthHandler({
 
       let body = {};
       try {
-        body = event.body ? JSON.parse(event.body) : {};
+        body = await readJsonBody(req);
       } catch {
         return jsonResponse(400, { error: 'Invalid JSON payload.' });
       }
@@ -299,7 +298,7 @@ export function createAuthHandler({
       }
       let body = {};
       try {
-        body = event.body ? JSON.parse(event.body) : {};
+        body = await readJsonBody(req);
       } catch {
         return jsonResponse(400, { error: 'Invalid JSON payload.' });
       }
@@ -340,4 +339,4 @@ export function createAuthHandler({
   };
 }
 
-export const handler = createAuthHandler();
+export default createAuthHandler();
