@@ -11,7 +11,7 @@
  * version is merged in place (no reload, page/scroll/chat input kept).
  * An empty device never overwrites a non-empty cloud (client + server guard).
  */
-import { HallState, Seat, Tombstone, emptyState, getState, normalizeGender, normalizeState, replaceState, seatNumber, subscribe } from './store.ts';
+import { HallState, Seat, Tombstone, emptyState, getState, normalizeChatMessages, normalizeGender, normalizeState, replaceState, seatNumber, subscribe } from './store.ts';
 
 export interface SyncStatus {
   state: 'synced' | 'syncing' | 'offline' | 'error';
@@ -153,12 +153,12 @@ export function mergeStates(localIn: HallState, remoteIn: HallState): HallState 
     .sort((a, b) => (a.date < b.date ? -1 : 1));
 
   // chat + activity: union by id, chronological, capped
-  const chatMap = new Map(remote.chat.map((m) => [m.id, m]));
-  for (const m of local.chat) if (!chatMap.has(m.id)) chatMap.set(m.id, m);
+  const chatMap = new Map(normalizeChatMessages(remote.chat).map((m) => [m.id, m]));
+  for (const m of normalizeChatMessages(local.chat)) if (!chatMap.has(m.id)) chatMap.set(m.id, m);
   const chatTombs = new Map(out.tombstones.filter((x) => x.collection === 'chat').map((x) => [x.id, x.at]));
-  out.chat = [...chatMap.values()]
-    .filter((m) => { const at = chatTombs.get(m.id); return !at || m.at > at; })
-    .sort((a, b) => (a.at < b.at ? -1 : 1)).slice(-120);
+  out.chat = normalizeChatMessages(
+    [...chatMap.values()].filter((m) => { const at = chatTombs.get(m.id); return !at || m.at > at; }),
+  );
   const actMap = new Map(remote.activity.map((a) => [a.id, a]));
   for (const a of local.activity) if (!actMap.has(a.id)) actMap.set(a.id, a);
   const actTombs = new Map(out.tombstones.filter((x) => x.collection === 'activity').map((x) => [x.id, x.at]));

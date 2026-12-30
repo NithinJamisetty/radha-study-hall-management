@@ -10,8 +10,8 @@ import {
 } from 'lucide-react';
 import {
   Gender, HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, changeCapacity,
-  deriveStats, findSeat, getState, logActivity, normalizeState, planCapacityChange, resetAllData,
-  resetSeating, subscribe, todayStr, uid, update,
+  deriveStats, findSeat, formatChatTime, getState, logActivity, normalizeState, planCapacityChange, resetAllData,
+  resetSeating, stripChatMarkdown, subscribe, todayStr, uid, update,
 } from './store.ts';
 import { chat } from './bot.ts';
 import { completeSetup, getAuthStatus, getSetupInfo, login, logout } from './auth.ts';
@@ -210,8 +210,8 @@ function Sheet({ title, sub, onClose, children, drawer = false }: {
       <div role="dialog" aria-label={title}
         className={`relative bg-paper w-full overflow-y-auto shadow-lift
           ${drawer
-            ? 'sheet-up anim-drawer max-h-[94dvh] sm:max-h-none sm:h-full sm:max-w-[440px] rounded-t-[28px] sm:rounded-none sm:rounded-l-[28px] p-5 sm:p-7 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
-            : 'sheet-up anim-pop max-w-lg max-h-[92dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]'}`}>
+            ? 'sheet-up anim-drawer max-h-[96dvh] sm:max-h-none sm:h-full sm:max-w-[440px] rounded-t-[28px] sm:rounded-none sm:rounded-l-[28px] p-5 sm:p-7 pb-[max(1.5rem,env(safe-area-inset-bottom))]'
+            : 'sheet-up anim-pop max-w-lg max-h-[94dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1.5rem,env(safe-area-inset-bottom))]'}`}>
         <div className="sm:hidden mx-auto w-11 h-1.5 rounded-full bg-pine-800/15 mb-4" />
         <div className="flex items-start justify-between gap-3 mb-5">
           <div>
@@ -870,7 +870,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
             </div>
           </div>
         )}
-        <div className="flex gap-2.5 pt-1">
+        <div className="sticky bottom-0 z-10 -mx-5 sm:-mx-7 px-5 sm:px-7 pt-3 pb-1 flex gap-2.5 bg-paper/95 backdrop-blur border-t border-pine-800/10">
           <button className="btn-primary flex-1 !min-h-[50px]" onClick={save}>
             <Check className="w-4 h-4" /> Save seat
           </button>
@@ -915,10 +915,10 @@ function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
     : `${seat.code} — empty`;
   return (
     <button onClick={() => onEdit(seat)} title={title} aria-label={title}
-      className={`seat-3d text-left min-h-[52px] sm:min-h-[66px] p-[3px] sm:p-1.5 overflow-hidden ${changed ? 'seat-changed' : ''}`}
+      className={`seat-3d text-left min-h-[70px] sm:min-h-[66px] p-1.5 overflow-hidden ${changed ? 'seat-changed' : ''}`}
       style={{ background: bg, color: seat.student ? '#fff' : 'var(--pine)' }}>
       <span className="flex items-start justify-between gap-0.5">
-        <span className="block text-[8px] min-[420px]:text-[9.5px] sm:text-[10px] font-extrabold tracking-tight leading-none"
+        <span className="block text-[10px] sm:text-[10px] font-extrabold tracking-tight leading-none"
           style={seat.student ? { textShadow: '0 1px 2px rgba(0,0,0,.35)' } : undefined}>{seat.code}</span>
         {occupants.length > 0 && (
           <span className="flex flex-col gap-[2px] shrink-0" aria-hidden>
@@ -934,13 +934,13 @@ function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
       </span>
       {seat.student ? (
         <>
-          <span className="block text-[8.5px] min-[420px]:text-[9.5px] sm:text-[11px] leading-tight truncate font-bold mt-1"
+          <span className="seat-name block text-[11.5px] sm:text-[11px] leading-[1.15] font-bold mt-1.5"
             style={{ textShadow: '0 1px 2px rgba(0,0,0,.35)' }}>
             <span className="sm:hidden">{firstName(seat.student.name)}</span>
             <span className="hidden sm:inline">{seat.student.name}</span>
           </span>
           {seat.student2 && (
-            <span className="block text-[8px] min-[420px]:text-[9px] sm:text-[10px] truncate font-semibold leading-tight opacity-95"
+            <span className="seat-name block text-[10.5px] sm:text-[10px] font-semibold leading-[1.15] opacity-95"
               style={{ textShadow: '0 1px 2px rgba(0,0,0,.35)' }}>
               <span className="sm:hidden">+ {firstName(seat.student2.name)}</span>
               <span className="hidden sm:inline">+ {seat.student2.name}</span>
@@ -948,7 +948,7 @@ function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
           )}
         </>
       ) : (
-        <span className="block text-[8.5px] min-[420px]:text-[9.5px] sm:text-[10.5px] leading-tight truncate font-semibold mt-1 opacity-70">Empty</span>
+        <span className="block text-[11px] sm:text-[10.5px] leading-tight font-semibold mt-1.5 opacity-70">Empty</span>
       )}
     </button>
   );
@@ -1057,11 +1057,10 @@ function Seating({ s }: { s: HallState }) {
             <div className="hall-stage py-4 sm:py-6">
               <div className={`hall-floor ${flat ? 'flat' : ''} space-y-[7px] sm:space-y-2`}>
                 {chunks.map((chunk, ri) => (
-                  <div key={ri} className="grid gap-[4px] sm:gap-2"
-                    style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr)) 8px repeat(5,minmax(0,1fr))' }}>
+                  <div key={ri} className="hall-row grid gap-1.5 sm:gap-2">
                     {chunk.slice(0, 5).map((seat) => <SeatTile key={seat.code} seat={seat} onEdit={setEdit} />)}
-                    {Array.from({ length: Math.max(0, 5 - chunk.length) }).map((_, i) => <span key={`p${i}`} />)}
-                    <span aria-hidden className="rounded-full bg-pine-800/5" />
+                    {Array.from({ length: Math.max(0, 5 - chunk.length) }).map((_, i) => <span key={`p${i}`} className="hidden sm:block" />)}
+                    <span aria-hidden className="hidden sm:block rounded-full bg-pine-800/5" />
                     {chunk.slice(5).map((seat) => <SeatTile key={seat.code} seat={seat} onEdit={setEdit} />)}
                   </div>
                 ))}
@@ -1906,12 +1905,12 @@ function Chat({ s }: { s: HallState }) {
                   </span>
                 </div>
               )}
-              {m.text}
+              {stripChatMarkdown(m.text)}
               <div className={`text-[10px] mt-1.5 ${m.role === 'user' ? 'text-emerald-100/75 text-right' : 'text-slate-400'}`}>
-                {new Date(m.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}
+                {formatChatTime(m.at)}
               </div>
               {m.role === 'bot' && m.text.length > 180 && (
-                <button className="chip mt-2 !min-h-[34px] !text-[11px]" onClick={() => copyText(m.text)}>
+                <button className="chip mt-2 !min-h-[34px] !text-[11px]" onClick={() => copyText(stripChatMarkdown(m.text))}>
                   <Copy className="w-3 h-3" /> Copy
                 </button>
               )}
@@ -2788,7 +2787,7 @@ export default function App() {
           </div>
         </header>
 
-        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-36 lg:pb-10">
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-28 lg:pb-10">
           {reportBanner && tab !== 'reports' && (
             <button onClick={() => go('reports')}
               className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad hero-gold hero-anim depth rise flex items-center gap-3.5 relative overflow-hidden">
@@ -2826,13 +2825,13 @@ export default function App() {
       </main>
 
       {/* mobile bottom nav with raised deepuu orb */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-3 safe-bottom" aria-label="Main">
-        <div className="rounded-[28px] grid grid-cols-5 items-end px-1.5 pt-1.5 pb-1.5 max-w-md mx-auto border border-white/15 backdrop-blur-xl shadow-lift" style={{ background: 'linear-gradient(160deg, rgba(30,27,75,.92), rgba(11,61,46,.92))' }}>
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-2 safe-bottom" aria-label="Main">
+        <div className="rounded-[22px] grid grid-cols-5 items-end px-1 pt-1 pb-1 max-w-md mx-auto border border-white/15 backdrop-blur-xl shadow-lift" style={{ background: 'linear-gradient(160deg, rgba(30,27,75,.92), rgba(11,61,46,.92))' }}>
           {(['home', 'seating'] as Tab[]).map((id) => {
             const n = NAV.find((x) => x.id === id)!;
             return (
               <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}
-                className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold transition-all
                   ${tab === id ? 'text-white depth' : 'text-cream/70'}`}
                 style={tab === id ? { background: TAB_ACCENT[id].grad } : undefined}>
                 <n.icon className="w-5 h-5" />{n.label}
@@ -2840,23 +2839,23 @@ export default function App() {
             );
           })}
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
-            className="flex flex-col items-center justify-end gap-0.5 min-h-[52px] text-[10px] font-extrabold text-cream">
-            <span className={`-mt-8 w-[58px] h-[58px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
+            className="flex flex-col items-center justify-end gap-0 min-h-[46px] text-[9.5px] font-extrabold text-cream">
+            <span className={`-mt-6 w-[50px] h-[50px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
               ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
               style={{ background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)' }}>
-              <DeepuuAvatar size={47} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
+              <DeepuuAvatar size={40} bob mood={tab === 'chat' ? 'happy' : 'idle'} />
             </span>
             deepuu
           </button>
           <button onClick={() => go('reports')} aria-current={tab === 'reports' ? 'page' : undefined}
-            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold transition-all
               ${tab === 'reports' ? 'text-white depth' : 'text-cream/70'}`}
             style={tab === 'reports' ? { background: TAB_ACCENT.reports.grad } : undefined}>
             <BarChart3 className="w-5 h-5" />Reports
             {reportBanner && <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-gold-500 animate-pulse" />}
           </button>
           <button onClick={() => setMore(true)} aria-label="More sections"
-            className="flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold text-cream/70">
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[46px] rounded-[16px] text-[9.5px] font-bold text-cream/70">
             <MoreHorizontal className="w-5 h-5" />More
           </button>
         </div>
@@ -2883,7 +2882,7 @@ export default function App() {
         </Sheet>
       )}
       {toastMsg && (
-        <div className="fixed left-1/2 bottom-[112px] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
+        <div className="fixed left-1/2 bottom-[96px] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
           <div className="glass-dark text-white text-sm font-semibold pl-4 pr-5 py-3.5 rounded-full flex items-center gap-2.5">
             <span className="icon-badge check-pop w-6 h-6 !rounded-full shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
               <Check className="w-3.5 h-3.5" />

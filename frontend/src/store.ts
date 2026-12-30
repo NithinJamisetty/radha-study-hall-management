@@ -118,6 +118,137 @@ export interface ChatMessage {
   attachment?: { name: string; kind: 'image' | 'data'; thumb?: string; summary?: string };
 }
 
+
+/** Parse a chat timestamp in any shape old versions wrote: epoch seconds,
+ *  epoch milliseconds, numeric string, ISO/date string, or Date. Null if
+ *  unusable (missing/garbage), so callers can substitute a fallback. */
+export function parseChatTimestampMs(raw: unknown): number | null {
+  let ms: number | null = null;
+  if (raw instanceof Date) ms = raw.getTime();
+  else if (typeof raw === 'number' && Number.isFinite(raw) && raw > 0)
+    ms = raw < 1e10 ? raw * 1000 : raw; // seconds vs milliseconds
+  else if (typeof raw === 'string') {
+    const t = raw.trim();
+    if (/^\d+(\.\d+)?$/.test(t)) return parseChatTimestampMs(Number(t));
+    const dmy = t.match(/^(\d{1,2})[/-](\d{1,2})[/-](\d{4})(?:[ ,T]+(\d{1,2}):(\d{2})(?::(\d{2}))?\s*(am|pm)?)?/i);
+    if (dmy) {
+      let hour = Number(dmy[4] || 0);
+      if (/pm/i.test(dmy[7] || '') && hour < 12) hour += 12;
+      if (/am/i.test(dmy[7] || '') && hour === 12) hour = 0;
+      ms = new Date(Number(dmy[3]), Number(dmy[2]) - 1, Number(dmy[1]), hour, Number(dmy[5] || 0), Number(dmy[6] || 0)).getTime();
+    } else if (t) ms = Date.parse(t);
+  }
+  if (ms === null || !Number.isFinite(ms)) return null;
+  const year = new Date(ms).getFullYear();
+  return year >= 2000 && year <= 2100 ? ms : null;
+}
+
+/** Normalise any old timestamp to a valid ISO string — never Invalid Date. */
+export function normalizeChatTimestamp(raw: unknown, fallbackMs = Date.now()): string {
+  const ms = parseChatTimestampMs(raw) ?? parseChatTimestampMs(fallbackMs) ?? Date.now();
+  return new Date(ms).toISOString();
+}
+
+/** Chat clock label that can never render "Invalid Date". */
+export function formatChatTime(raw: unknown): string {
+  return new Date(normalizeChatTimestamp(raw)).toLocaleTimeString('en-GB', {
+    hour: 'numeric', minute: '2-digit',
+  });
+}
+
+/** Strip markdown bold/backticks so old bot replies render as plain text. */
+export function stripChatMarkdown(text: string): string {
+  return String(text ?? '')
+    .replace(/\*\*([^*]+)\*\*/g, '$1')
+    .replace(/__([^_]+)__/g, '$1')
+    .replace(/`([^`]+)`/g, '$1')
+    .replace(/\*\*/g, '')
+    .replace(/`/g, '')
+    .replace(/^\s*\*\s+/gm, '• ');
+}
+
+const NAME_STOPWORDS = /^(enti|emiti|deepuu|deepu|nithinu+|nithin|kaadhu|kadu|kaadu|peru|name)$/i;
+
+/** Learn the user's name from one message they wrote (introduction or
+ *  correction, English or Telugu transliteration). Null if none stated. */
+export function extractUserName(text: string): string | null {
+  const patterns = [
+    /\bna peru\s+([A-Za-z]{3,20})\b/gi,
+    /\b([A-Za-z]{3,20})\s*,\s*(?:nithinu+|nithin)\s*(?:kaadhu|kadu|kaadu)\b/gi,
+    /(?:my name is|call me)\s+([A-Za-z]{3,20})\b/gi,
+    /\b([A-Za-z]{3,20})\s+ani\s+piluvu\b/gi,
+    /\bperu\s+([A-Za-z]{3,20})\b/gi,
+  ];
+  const hits: { name: string; at: number }[] = [];
+  for (const re of patterns)
+    for (const m of String(text ?? '').matchAll(re))
+      if (!NAME_STOPWORDS.test(m[1])) hits.push({ name: m[1], at: m.index ?? 0 });
+  if (!hits.length) return null;
+  hits.sort((a, b) => a.at - b.at);
+  const raw = hits[hits.length - 1].name;
+  return raw.charAt(0).toUpperCase() + raw.slice(1).toLowerCase();
+}
+
+/** Latest name the user taught in chat history (their messages only). */
+export function learnUserNameFromChat(chat: ChatMessage[]): string | null {
+  let found: string | null = null;
+  for (const m of chat) {
+    if (m.role !== 'user') continue;
+    const hit = extractUserName(m.text);
+    if (hit) found = hit;
+  }
+  return found;
+}
+
+/**
+ * Normalise chat from any old shape: timestamps repaired (seconds/ms/ISO/
+ * missing — missing ones are interpolated between neighbours so order is
+ * preserved), roles/text sanitised, sorted oldest→newest with a stable
+ * tie-break on original position, capped at the latest 120.
+ */
+export function normalizeChatMessages(raw: unknown, fallbackMs = Date.now()): ChatMessage[] {
+  if (!Array.isArray(raw)) return [];
+  const rows = raw.map((m: any, i: number) => ({
+    i,
+    id: String(m?.id || 'old-' + i),
+    role: (m?.role === 'user' || m?.sender === 'user' ? 'user' : 'bot') as 'user' | 'bot',
+    text: String(m?.text ?? m?.message ?? ''),
+    ms: parseChatTimestampMs(m?.at ?? m?.timestamp ?? m?.time ?? m?.createdAt ?? m?.date),
+    attachment: m?.attachment && typeof m.attachment === 'object' ? m.attachment : undefined,
+  })).filter((m) => m.text.trim());
+  rows.forEach((row, idx) => {
+    if (row.ms !== null) return;
+    let prev: { ms: number; idx: number } | null = null;
+    let next: { ms: number; idx: number } | null = null;
+    rows.forEach((r, j) => {
+      if (r.ms === null) return;
+      if (j < idx) prev = { ms: r.ms, idx: j };
+      else if (j > idx && !next) next = { ms: r.ms, idx: j };
+    });
+    const valid = rows.filter((r) => r.ms !== null).map((r) => r.ms!);
+    const p = prev as { ms: number; idx: number } | null;
+    const n = next as { ms: number; idx: number } | null;
+    row.ms = p && n ? p.ms + (idx - p.idx) * 1000
+      : p ? Math.max(...valid) + (idx - p.idx) * 1000
+      : n ? Math.min(...valid) - (n.idx - idx) * 1000
+      : fallbackMs - (rows.length - idx) * 1000;
+  });
+  const seen = new Set<string>();
+  return rows
+    .sort((a, b) => (a.ms! - b.ms!) || (a.i - b.i))
+    .slice(-120)
+    .map((row) => {
+      let id = row.id;
+      if (seen.has(id)) id = `${id}-${row.i}`;
+      seen.add(id);
+      return {
+        id, role: row.role, text: row.text,
+        at: new Date(row.ms!).toISOString(),
+        ...(row.attachment ? { attachment: row.attachment } : {}),
+      };
+    });
+}
+
 export interface Memory {
   id: string;
   title: string;
@@ -272,12 +403,7 @@ function migrateFromV1(state: HallState): HallState {
     if (rawChat) {
       const parsed = JSON.parse(rawChat);
       const msgs = Array.isArray(parsed?.messages) ? parsed.messages : [];
-      state.chat = msgs.slice(-80).map((m: any, i: number) => ({
-        id: String(m.id || 'old-' + i),
-        role: m.sender === 'user' ? ('user' as const) : ('bot' as const),
-        text: String(m.text || ''),
-        at: m.timestamp || new Date().toISOString(),
-      })).filter((m: ChatMessage) => m.text);
+      state.chat = normalizeChatMessages(msgs);
     }
     const wl = JSON.parse(localStorage.getItem('radha_study_hall_waitlist_v1') || '[]');
     if (Array.isArray(wl)) for (const w of wl) if (w?.name) state.waitlist.push({
@@ -341,6 +467,13 @@ export function normalizeState(s: HallState): HallState {
   }
   s.settings.acSeats = ac;
   s.settings.nonAcSeats = nonAc;
+  s.chat = normalizeChatMessages(s.chat);
+  // Name taught in migrated chat (e.g. "deepthi, nithinuu kaadhu") is
+  // remembered — unless it was deliberately cleared later (stamped).
+  if (!s.userName && !s.userNameUpdatedAt) {
+    const learned = learnUserNameFromChat(s.chat);
+    if (learned) s.userName = learned;
+  }
   const byCode = new Map(existing.map((x) => [x.code, x]));
   s.seats = emptySeats(ac, nonAc).map((fresh) => {
     const old = byCode.get(fresh.code);
@@ -378,7 +511,7 @@ export function getState(): HallState {
       }
     }
   } catch { /* fall through to fresh */ }
-  state = migrateFromV1(emptyState());
+  state = normalizeState(migrateFromV1(emptyState()));
   persist();
   return state;
 }

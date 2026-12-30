@@ -1054,4 +1054,110 @@ check('data attachment: csv context + seating import detection', () => {
   });
 }
 
+
+// 19. Chat migration repairs: timestamps, order, asterisks, name, seat lists
+{
+  check('chat timestamps normalise seconds/ms/ISO/missing, never Invalid Date', () => {
+    const sec = 1767225600; // 2026-01-01T00:00:00Z in seconds
+    assert.equal(store.normalizeChatTimestamp(sec), '2026-01-01T00:00:00.000Z');
+    assert.equal(store.normalizeChatTimestamp(sec * 1000), '2026-01-01T00:00:00.000Z');
+    assert.equal(store.normalizeChatTimestamp(String(sec)), '2026-01-01T00:00:00.000Z');
+    assert.equal(store.normalizeChatTimestamp('2026-01-01T00:00:00.000Z'), '2026-01-01T00:00:00.000Z');
+    for (const bad of [undefined, null, '', 'garbage', NaN, 0, -5, {}]) {
+      const out = store.normalizeChatTimestamp(bad, sec * 1000);
+      assert.ok(!Number.isNaN(Date.parse(out)), String(bad));
+      assert.doesNotMatch(store.formatChatTime(bad), /Invalid/);
+    }
+  });
+  check('migrated chat sorts ascending, stable for equal times, missing interpolated', () => {
+    const msgs = store.normalizeChatMessages([
+      { id: 'c', sender: 'bot', text: 'third', timestamp: 1767225720 },
+      { id: 'a', sender: 'user', text: 'first', timestamp: '2026-01-01T00:00:00.000Z' },
+      { id: 'b1', sender: 'bot', text: 'second-a', timestamp: 1767225660000 },
+      { id: 'b2', sender: 'user', text: 'second-b', timestamp: 1767225660 },
+      { id: 'x', sender: 'bot', text: 'no time, stays after c' },
+    ]);
+    assert.deepEqual(msgs.map((m) => m.id), ['a', 'b1', 'b2', 'c', 'x']);
+    assert.equal(msgs[0].role, 'user');
+    for (const m of msgs) assert.ok(!Number.isNaN(Date.parse(m.at)));
+  });
+  check('old bot markdown asterisks/backticks strip for display', () => {
+    assert.equal(store.stripChatMarkdown('**Active Students:** 185, `paid` __now__'),
+      'Active Students: 185, paid now');
+    assert.doesNotMatch(store.stripChatMarkdown('**a** and `b`'), /[*`]/);
+  });
+  check('v1 chat migration learns name from correction, replies in English', () => {
+    store.__resetStore(); backing.clear();
+    backing.set('radha_jarvis_chat_history_v1', JSON.stringify({ messages: [
+      { sender: 'bot', text: '**Daily Operations Insight**', timestamp: 'not-a-date' },
+      { sender: 'user', text: 'deepthi, nithinuu kaadhu', timestamp: 1767225600 },
+      { sender: 'bot', text: 'ok', timestamp: 1767225660000 },
+    ] }));
+    const m = store.getState();
+    assert.equal(m.userName, 'Deepthi');
+    assert.deepEqual(m.chat.map((x) => x.text),
+      ['**Daily Operations Insight**', 'deepthi, nithinuu kaadhu', 'ok']);
+    for (const x of m.chat) assert.ok(!Number.isNaN(Date.parse(x.at)));
+    const r = bot.handleLocally('na peru enti?');
+    assert.match(r.reply, /Your name is Deepthi/);
+  });
+  check('already-migrated v3 state repairs jumbled chat + name on load', () => {
+    store.__resetStore(); backing.clear();
+    const st = store.emptyState();
+    st.chat = [
+      { id: 'm1', role: 'user', text: 'na peru Deepthi', at: 1767225600 },
+      { id: 'm2', role: 'bot', text: 'later', at: 'garbage' },
+    ];
+    backing.set('radha_v3_store', JSON.stringify(st));
+    const m = store.getState();
+    assert.equal(m.userName, 'Deepthi');
+    assert.deepEqual(m.chat.map((x) => x.id), ['m1', 'm2']);
+  });
+  check('sync merge repairs + sorts chat from both devices', () => {
+    const a = store.emptyState(), b = store.emptyState();
+    a.chat = [{ id: 'm2', role: 'bot', text: 'two', at: 1767225660 }];
+    b.chat = [
+      { id: 'm1', role: 'user', text: 'one', at: '2026-01-01T00:00:00.000Z' },
+      { id: 'm3', role: 'bot', text: 'three', at: 'junk' },
+    ];
+    const m = sync.mergeStates(a, b);
+    // m3 had no usable time: repaired to just after its neighbour m1
+    assert.deepEqual(m.chat.map((x) => x.id), ['m1', 'm3', 'm2']);
+    for (const x of m.chat) assert.ok(!Number.isNaN(Date.parse(x.at)));
+  });
+  check('seat answers cap empty lists at 12 with "and X more"', () => {
+    store.__resetStore(); backing.clear();
+    store.getState();
+    const r = bot.handleLocally('hall capacity enti?');
+    assert.match(r.reply, /AC-12 and 43 more/);
+    assert.match(r.reply, /NA-12 and 33 more/);
+    assert.doesNotMatch(r.reply, /AC-13|NA-13/);
+    assert.equal(bot.capList(['a', 'b']), 'a, b');
+    assert.equal(bot.capList([]), 'none');
+  });
+  const fs = await import('node:fs');
+  check('3D scene items have no visible name labels, hotspots stay accessible', () => {
+    const scene = fs.readFileSync('src/scene.tsx', 'utf8');
+    const css = fs.readFileSync('src/index.css', 'utf8');
+    assert.doesNotMatch(scene, /world-hotspot-label/);
+    assert.doesNotMatch(css, /world-hotspot-label/);
+    assert.match(scene, /aria-label=\{h\.hint\}/);
+    assert.match(scene, /world-hotspot-ring/);
+    assert.match(css, /\.world-hotspot:hover/);
+  });
+  check('mobile: slim bottom nav, sticky seat Save, 5 big seat tiles per row', () => {
+    const app = fs.readFileSync('src/App.tsx', 'utf8');
+    const css2 = fs.readFileSync('src/index.css', 'utf8');
+    assert.match(app, /min-h-\[46px\] rounded-\[16px\]/); // slim nav buttons
+    assert.doesNotMatch(app, /min-h-\[52px\] rounded-\[20px\]/);
+    assert.match(app, /pb-28 lg:pb-10/); // page clears the nav
+    assert.match(app, /sticky bottom-0 z-10[^"]*Save seat|sticky bottom-0/); // sticky editor footer
+    assert.match(app, /hall-row grid/);
+    assert.match(css2, /\.hall-row \{ grid-template-columns: repeat\(5, minmax\(0, 1fr\)\); \}/);
+    assert.match(app, /min-h-\[70px\] sm:min-h-\[66px\]/); // taller mobile tiles
+    assert.match(app, /seat-name block text-\[11\.5px\]/); // readable name, wraps not truncates
+    assert.doesNotMatch(app, /truncate font-bold mt-1/);
+  });
+}
+
 console.log(`\nAll ${passed} checks passed.`);

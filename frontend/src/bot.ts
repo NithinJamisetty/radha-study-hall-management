@@ -14,7 +14,7 @@
 import {
   Gender, HallState, Shift, addDays, buildTodayReport, changeCapacity, deriveStats, findSeat,
   findStudentSeat, getState, logActivity, planCapacityChange, resetAllData, resetSeating,
-  todayStr, uid, update,
+  extractUserName, todayStr, uid, update,
 } from './store.ts';
 
 export interface BotReply {
@@ -70,22 +70,20 @@ function genderIn(lower: string): Gender | null {
 
 /** Learn the user's name from anything they said. Returns name if newly learned. */
 export function learnNameFrom(text: string): string | null {
-  const patterns = [
-    /na peru\s+([A-Za-z]{3,20})(?!\s*(?:enti|kaadhu|kadu))/gi,
-    /\b([A-Za-z]{3,20})\s*,\s*nithinu+\s*(?:kaadhu|kadu)/gi,
-    /(?:my name is|call me)\s+([A-Za-z]{3,20})/gi,
-  ];
-  const hits: string[] = [];
-  for (const re of patterns) for (const m of text.matchAll(re)) hits.push(m[1]);
-  const valid = hits.filter((n) => !/^(enti|emiti|nithinu+)$/i.test(n));
-  if (!valid.length) return null;
-  const pretty = valid[valid.length - 1];
-  const cased = pretty.charAt(0).toUpperCase() + pretty.slice(1).toLowerCase();
+  const cased = extractUserName(text);
+  if (!cased) return null;
   if (getState().userName !== cased) {
     update((d) => { d.userName = cased; });
     return cased;
   }
   return null;
+}
+
+/** Cap a seat list in replies: first 12, then "and X more". */
+export function capList(items: string[], limit = 12): string {
+  if (!items.length) return 'none';
+  const shown = items.slice(0, limit).join(', ');
+  return items.length > limit ? `${shown} and ${items.length - limit} more` : shown;
 }
 
 function draftNotice(text: string, lower: string): BotReply {
@@ -226,7 +224,7 @@ export function handleLocally(rawText: string): BotReply | null {
     if (!plan.ok) {
       return {
         reply: plan.blocked.length
-          ? `I cannot reduce ${zone === 'AC' ? 'AC' : 'Non-AC'} seats to ${target}${name(s)} — these seats are occupied: ${plan.blocked.map((b) => `${b.code} (${b.names.join(', ')})`).join('; ')}. Vacate or move them first. Nothing was changed.`
+          ? `I cannot reduce ${zone === 'AC' ? 'AC' : 'Non-AC'} seats to ${target}${name(s)} — these seats are occupied: ${capList(plan.blocked.map((b) => `${b.code} (${b.names.join(', ')})`))}. Vacate or move them first. Nothing was changed.`
           : `That capacity does not work${name(s)} — the hall needs at least 1 seat. Nothing was changed.`,
         changed: false,
       };
@@ -234,7 +232,7 @@ export function handleLocally(rawText: string): BotReply | null {
     changeCapacity(ac, nonAc);
     const now = getState();
     return {
-      reply: `✅ Hall capacity updated${name(s)}: AC ${now.settings.acSeats} seats, Non-AC ${now.settings.nonAcSeats} seats (total ${now.settings.acSeats + now.settings.nonAcSeats}).${plan.added.length ? ` Added ${plan.added.join(', ')}.` : ''}${plan.removed.length ? ` Removed empty seats ${plan.removed.join(', ')}.` : ''} It syncs to all devices.`,
+      reply: `✅ Hall capacity updated${name(s)}: AC ${now.settings.acSeats} seats, Non-AC ${now.settings.nonAcSeats} seats (total ${now.settings.acSeats + now.settings.nonAcSeats}).${plan.added.length ? ` Added ${capList(plan.added)}.` : ''}${plan.removed.length ? ` Removed empty seats ${capList(plan.removed)}.` : ''} It syncs to all devices.`,
       changed: true,
     };
   }
@@ -456,13 +454,13 @@ export function handleLocally(rawText: string): BotReply | null {
       const asksNonAc = /non[- ]?ac/.test(lower);
       const asksAcOnly = !asksNonAc && /\bac\b/.test(lower);
       if (asksNonAc && !/\bac\b/.test(lower.replace(/non[- ]?ac/g, ''))) {
-        return { reply: `There are ${st.naTotal} Non-AC seats${name(s)}. Empty right now: ${emptyNa.length}.\nEmpty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`, changed: false };
+        return { reply: `There are ${st.naTotal} Non-AC seats${name(s)}. Empty right now: ${emptyNa.length}.\nEmpty: ${capList(emptyNa)}`, changed: false };
       }
       if (asksAcOnly) {
-        return { reply: `There are ${st.acTotal} AC seats${name(s)}. Empty right now: ${emptyAc.length}.\nEmpty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}`, changed: false };
+        return { reply: `There are ${st.acTotal} AC seats${name(s)}. Empty right now: ${emptyAc.length}.\nEmpty: ${capList(emptyAc)}`, changed: false };
       }
       return {
-        reply: `Hall capacity is ${st.totalSeats} seats in total${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty right now: ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${emptyAc.slice(0, 12).join(', ') || 'none'}${emptyAc.length > 12 ? '…' : ''}\nNon-AC empty: ${emptyNa.slice(0, 12).join(', ') || 'none'}${emptyNa.length > 12 ? '…' : ''}`,
+        reply: `Hall capacity is ${st.totalSeats} seats in total${name(s)} — AC ${st.acTotal}, Non-AC ${st.naTotal}. Empty right now: ${st.empty} (AC ${emptyAc.length}, Non-AC ${emptyNa.length}).\nAC empty: ${capList(emptyAc)}\nNon-AC empty: ${capList(emptyNa)}`,
         changed: false,
       };
     }
