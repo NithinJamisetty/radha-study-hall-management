@@ -1,0 +1,263 @@
+// Node test for store + bot logic. Run: npm test (bundles TS with esbuild first).
+import assert from 'node:assert';
+
+// stub localStorage before importing bundled modules
+const backing = new Map();
+globalThis.localStorage = {
+  getItem: (k) => (backing.has(k) ? backing.get(k) : null),
+  setItem: (k, v) => backing.set(k, String(v)),
+  removeItem: (k) => backing.delete(k),
+};
+globalThis.sessionStorage = globalThis.localStorage;
+
+const { store, bot, auth } = await import('./.bundle/entry.mjs');
+
+let passed = 0;
+const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
+
+// 1. fresh state: empty, no seed numbers
+store.__resetStore();
+let s = store.getState();
+check('fresh state has 100 empty seats, zero counts', () => {
+  const st = store.deriveStats(s);
+  assert.equal(st.totalSeats, 100);
+  assert.equal(st.occupied, 0);
+  assert.equal(st.todayFees.total, 0);
+  assert.equal(st.openRepairs, 0);
+  assert.equal(s.userName, null);
+});
+
+// 2. name learning, never assumed
+check('name question before teaching is honest', () => {
+  const r = bot.handleLocally('na peru enti?');
+  assert.match(r.reply, /cheppaledu/);
+});
+check('name correction is learned', () => {
+  const r = bot.handleLocally('deepthi , nithinuu kaadhu');
+  assert.match(r.reply, /Deepthi/);
+  assert.equal(store.getState().userName, 'Deepthi');
+  const r2 = bot.handleLocally('na peru enti?');
+  assert.match(r2.reply, /Deepthi/);
+});
+
+// 3. admission via chat actually executes
+check('admission adds student to seat', () => {
+  const r = bot.handleLocally('Kavya AC-12 seat ki join ayindi, fee 1500');
+  assert.equal(r.changed, true);
+  const seat = store.findSeat(store.getState(), 'AC-12');
+  assert.equal(seat.student.name, 'Kavya');
+  assert.equal(seat.student.feeAmount, 1500);
+  assert.equal(seat.student.feeStatus, 'PENDING');
+});
+check('admission to occupied seat is refused honestly', () => {
+  const r = bot.handleLocally('Ravi AC-12 seat ki join ayadu, fee 1200');
+  assert.equal(r.changed, false);
+  assert.match(r.reply, /already Kavya/);
+});
+
+// 4. data answers match the store exactly
+check('student count answer is derived, not invented', () => {
+  const r = bot.handleLocally('students entha mandi unnaru?');
+  assert.match(r.reply, /Active students 1 mandi/);
+  assert.doesNotMatch(r.reply, /\*/);
+});
+check('pending fee list is exact', () => {
+  const r = bot.handleLocally('fee pending evaru?');
+  assert.match(r.reply, /Kavya \(AC-12\)/);
+  assert.match(r.reply, /₹1,500/);
+});
+
+// 5. fee payment executes + flips status
+check('fee payment records and marks PAID', () => {
+  const r = bot.handleLocally('Kavya 1500 fee kattindi');
+  assert.equal(r.changed, true);
+  s = store.getState();
+  assert.equal(store.findSeat(s, 'AC-12').student.feeStatus, 'PAID');
+  assert.equal(store.deriveStats(s).todayFees.total, 1500);
+  const q = bot.handleLocally('ivala fees entha collect ayindi?');
+  assert.match(q.reply, /₹1,500 \(1 payments\)/);
+});
+
+// 6. attendance executes
+check('attendance recorded per shift', () => {
+  bot.handleLocally('evening attendance 64');
+  bot.handleLocally('morning 42 mandi vaccharu');
+  const a = store.deriveStats(store.getState()).todayAttendance;
+  assert.equal(a.evening, 64);
+  assert.equal(a.morning, 42);
+  const q = bot.handleLocally('attendance entha?');
+  assert.match(q.reply, /Morning: 42/);
+  assert.match(q.reply, /Evening: 64/);
+});
+
+// 7. repair keeps full details
+check('repair log keeps seat + detail', () => {
+  const r = bot.handleLocally('seat AC-12 light flicker avuthundi, repair log chey');
+  assert.equal(r.changed, true);
+  const rep = store.getState().repairs[0];
+  assert.equal(rep.title, 'Lights');
+  assert.equal(rep.location, 'Seat AC-12');
+  assert.match(rep.detail, /flicker/);
+  const q = bot.handleLocally('open repairs enni?');
+  assert.match(q.reply, /Lights \(Seat AC-12\)/);
+});
+
+// 8. notice uses tomorrow + shift, clean formatting
+check('notice draft has tomorrow date, shift, no asterisks', () => {
+  const r = bot.handleLocally('repu morning shift ki notice draft chey, silence maintain cheyamani');
+  const tomorrow = new Date(Date.now() + 86400000).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' });
+  assert.ok(r.reply.includes(tomorrow), `expected ${tomorrow} in notice`);
+  assert.match(r.reply, /Morning shift/);
+  assert.doesNotMatch(r.reply, /\*/);
+  assert.equal(store.getState().notices.length, 1);
+});
+
+// 9. vacate executes; report matches store
+check('vacate empties the seat', () => {
+  const r = bot.handleLocally('AC-12 vacate chey');
+  assert.equal(r.changed, true);
+  assert.equal(store.findSeat(store.getState(), 'AC-12').student, null);
+  assert.equal(store.deriveStats(store.getState()).occupied, 0);
+});
+check('today report numbers match store', () => {
+  const report = store.buildTodayReport(store.getState());
+  assert.match(report, /Active students: 0\/100/);
+  assert.match(report, /Fee collected today: ₹1,500 \(1 payments\)/);
+  assert.match(report, /Evening: 64/);
+  assert.match(report, /Open repairs: 1/);
+});
+
+// 10. greeting uses learned name, no wrong name anywhere
+check('greeting uses Deepthi, never nithinuuu', () => {
+  const r = bot.handleLocally('hi deepuu');
+  assert.match(r.reply, /Deepthi/);
+  assert.doesNotMatch(r.reply, /nithinuuu/i);
+});
+
+// 11. migration from v1 keys
+check('v1 migration imports real records only', () => {
+  store.__resetStore();
+  backing.clear();
+  backing.set('radha_netlify_seats_v1', JSON.stringify([
+    { seatCode: 'NA-05', status: 'OCCUPIED', occupant: { name: 'Ravi', phone: '999', monthlyFee: 1000, feeStatus: 'PAID', admissionDate: '2026-12-01', validUntil: '2027-01-01' } },
+    { seatCode: 'AC-01', status: 'EMPTY' },
+  ]));
+  backing.set('radha_study_hall_stats_v2', JSON.stringify({
+    totalActiveStudents: 78,
+    recentMaintenance: [{ id: 't1', item: 'AC', issue: 'not cooling', location: 'Hall', status: 'OPEN' }],
+  }));
+  const migrated = store.getState();
+  assert.equal(store.findSeat(migrated, 'NA-05').student.name, 'Ravi');
+  assert.equal(store.deriveStats(migrated).occupied, 1); // not 78
+  assert.equal(migrated.repairs.length, 1);
+  assert.equal(migrated.repairs[0].detail, 'not cooling');
+});
+
+// 12. v3: waitlist + expense + teach memory via bot
+check('waitlist add + list via bot', () => {
+  store.__resetStore(); backing.clear(); store.getState();
+  let r = bot.handleLocally('Ravi ni waitlist lo add chey, AC kavali');
+  assert.match(r.reply, /waitlist lo add chesa/);
+  r = bot.handleLocally('waitlist lo evaru unnaru?');
+  assert.match(r.reply, /Ravi/);
+  assert.equal(store.deriveStats(store.getState()).waitlistCount, 1);
+});
+check('expense add + month net via bot', () => {
+  let r = bot.handleLocally('electricity bill 4200 expense add chey');
+  assert.match(r.reply, /Expense record chesa/);
+  const st = store.deriveStats(store.getState());
+  assert.equal(st.monthExpenses, 4200);
+  r = bot.handleLocally('ee month expenses entha?');
+  assert.match(r.reply, /4,200/);
+});
+check('teach memory via bot', () => {
+  const r = bot.handleLocally('gurthu pettuko: Sunday hall 2pm varake');
+  assert.match(r.reply, /gurthu pettukunna/);
+  assert.equal(store.getState().memories.length, 1);
+});
+check('dual/shared seat admission', () => {
+  bot.handleLocally('Kavya AC-12 seat ki join ayindi, fee 1500');
+  let r = bot.handleLocally('Ananya AC-12 seat ki shared ga join ayindi, fee 800');
+  assert.match(r.reply, /shared ga add chesa/);
+  const st = store.deriveStats(store.getState());
+  assert.equal(st.totalStudents, 2);
+  assert.equal(st.occupied, 1);
+  assert.equal(st.dualSeats, 1);
+  r = bot.handleLocally('students entha mandi unnaru?');
+  assert.match(r.reply, /Active students 2 mandi/);
+});
+check('report pampu prepares report with month P&L', () => {
+  const r = bot.handleLocally('report pampu');
+  assert.match(r.reply, /DAILY REPORT/);
+  assert.match(r.reply, /This month/);
+  assert.doesNotMatch(r.reply, /\*/);
+});
+check('v1 waitlist/expenses/settings migration', () => {
+  store.__resetStore(); backing.clear();
+  backing.set('radha_study_hall_waitlist_v1', JSON.stringify([{ id:'w1', name:'Sita', phone:'900', preferredZone:'AC', preferredShift:'Morning' }]));
+  backing.set('radha_study_hall_expenses_v1', JSON.stringify([{ id:'e1', date: store.todayStr(), category:'Hall Rent', description:'rent', amount:15000, paidVia:'UPI' }]));
+  backing.set('radha_study_hall_settings_v1', JSON.stringify({ upiId:'radha@upi', upiPayeeName:'Radha Study Hall' }));
+  backing.set('radha_netlify_seats_v1', JSON.stringify([
+    { seatCode:'AC-02', occupant:{ name:'A', monthlyFee:1500, feeStatus:'PAID' },
+      secondaryOccupant:{ name:'B', monthlyFee:800, feeStatus:'PENDING' } },
+  ]));
+  const m = store.getState();
+  assert.equal(m.waitlist[0].name, 'Sita');
+  assert.equal(m.expenses[0].amount, 15000);
+  assert.equal(m.settings.upiId, 'radha@upi');
+  assert.equal(m.settings.reportTime, '21:00');
+  assert.equal(store.deriveStats(m).totalStudents, 2);
+  assert.equal(store.deriveStats(m).pendingFeeCount, 1);
+});
+check('v2 store upgrade to v3', () => {
+  store.__resetStore(); backing.clear();
+  const v2 = { version:2, seats: store.emptySeats(), fees:[], attendance:[], repairs:[], notices:[], chat:[], memories:[], userName:'Deepthi', migratedFromV1:true };
+  v2.seats[0].student = { name:'Kavya', feeAmount:1500, feeStatus:'PAID', joinedDate: store.todayStr(), expiryDate: store.addDays(store.todayStr(),30) };
+  backing.set('radha_v2_store', JSON.stringify(v2));
+  const m = store.getState();
+  assert.equal(m.version, 3);
+  assert.equal(m.userName, 'Deepthi');
+  assert.equal(store.deriveStats(m).totalStudents, 1);
+  assert.deepEqual(m.waitlist, []);
+});
+
+
+// 13. v1 vault unlocks v3 with OLD password + Authenticator, zero re-setup
+{
+  backing.clear();
+  // Simulate a vault created by the OLD app: same keys/format auth.ts writes.
+  const info = auth.getStandaloneSetupInfo();
+  const secret = info.manualKey;
+  const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+  const decode = (t) => { let bits=0,val=0; const out=[];
+    for (const ch of t.replace(/=+$/,'')) { val=(val<<5)|B32.indexOf(ch); bits+=5;
+      if (bits>=8) { out.push((val>>>(bits-8))&0xff); bits-=8; } } return new Uint8Array(out); };
+  const totp = async () => {
+    const bucket = Math.floor(Date.now()/1000/30);
+    const msg = new DataView(new ArrayBuffer(8)); msg.setUint32(4, bucket);
+    const key = await crypto.subtle.importKey('raw', decode(secret), {name:'HMAC',hash:'SHA-1'}, false, ['sign']);
+    const sig = new Uint8Array(await crypto.subtle.sign('HMAC', key, msg.buffer));
+    const off = sig[sig.length-1] & 0x0f;
+    const bin = ((sig[off]&0x7f)<<24)|((sig[off+1]&0xff)<<16)|((sig[off+2]&0xff)<<8)|(sig[off+3]&0xff);
+    return String(bin % 1000000).padStart(6,'0');
+  };
+  await auth.completeStandaloneSetup('old-password-123', await totp());
+  // fresh visit: session gone, vault remains (exactly like opening v3 on same origin)
+  backing.delete('radha_vault_session_v1');
+  const status = auth.getStandaloneAuthStatus();
+  check('v1 vault: no re-setup required in v3', () => {
+    assert.equal(status.setupRequired, false);
+    assert.equal(status.authenticated, false);
+  });
+  const login = await auth.loginStandalone('old-password-123', await totp(), true);
+  check('v1 vault: OLD password + Authenticator unlock v3', () => {
+    assert.equal(login.authenticated, true);
+    assert.equal(auth.getStandaloneAuthStatus().authenticated, true);
+  });
+  let rejected = false;
+  try { await auth.loginStandalone('wrong-password', await totp(), true); } catch { rejected = true; }
+  check('v1 vault: wrong password rejected', () => assert.equal(rejected, true));
+}
+
+
+console.log(`\nAll ${passed} checks passed.`);

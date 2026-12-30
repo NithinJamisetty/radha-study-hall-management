@@ -1,13 +1,13 @@
 {
-  "name": "Radha Study Hall Operations & Daily Reports",
+  "name": "Radha Study Hall",
   "short_name": "Radha Study Hall",
-  "description": "AI-Powered Radha Study Hall Management, Excel Database & WhatsApp Daily Reporting",
+  "description": "Radha Study Hall management \u2014 seats, fees, attendance, deepuu assistant, daily 9 PM report",
   "start_url": "/",
   "scope": "/",
   "display": "standalone",
   "orientation": "portrait-primary",
-  "background_color": "#f8fafc",
-  "theme_color": "#059669",
+  "background_color": "#faf7f0",
+  "theme_color": "#0b3d2e",
   "icons": [
     {
       "src": "/icon-192.png",

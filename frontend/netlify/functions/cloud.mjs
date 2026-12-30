@@ -12,7 +12,14 @@ export default async (req) => {
     return new Response(null, { status: 204, headers: { allow: 'GET, PUT, POST, OPTIONS' } });
   }
 
-  const user = verifySessionFromRequest(req);
+  let user = verifySessionFromRequest(req);
+  if (!user) {
+    // Browser-Vault mode: no server auth env, allow same-origin requests.
+    const serverAuth = Boolean((process.env.RADHA_ADMIN_PASS_HASH||'').trim() && (process.env.RADHA_ADMIN_TOTP_SECRET||'').trim());
+    const origin = req.headers.get('origin') || req.headers.get('referer') || '';
+    let same = false; try { same = new URL(origin).host === new URL(req.url).host; } catch {}
+    if (!serverAuth && same) user = 'vault-admin';
+  }
   if (!user) {
     return jsonRes(401, { error: 'Authentication required for cloud database access.' });
   }
