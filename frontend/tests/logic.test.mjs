@@ -369,4 +369,268 @@ check('bot replies are in English', () => {
   }
 });
 
+// 14. Server-side auth: one fixed setup in the cloud doc (auth.mjs handler
+// with stubbed doc store) + shared session verification for ai/cloud/push.
+const acheck = async (label, fn) => { await fn(); passed++; console.log('ok -', label); };
+const nodeCrypto = await import('node:crypto');
+const { createAuthHandler } = await import('../netlify/functions/auth.mjs');
+const shared = await import('../netlify/functions/lib/shared.mjs');
+
+const B32 = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const b32decode = (t) => { let bits = 0, val = 0; const out = [];
+  for (const ch of t) { val = (val << 5) | B32.indexOf(ch); bits += 5;
+    if (bits >= 8) { out.push((val >>> (bits - 8)) & 0xff); bits -= 8; } } return Buffer.from(out); };
+const totpNow = (secret) => {
+  const buf = Buffer.alloc(8); buf.writeUInt32BE(Math.floor(Date.now() / 1000 / 30), 4);
+  const h = nodeCrypto.createHmac('sha1', b32decode(secret)).update(buf).digest();
+  const o = h[h.length - 1] & 0x0f;
+  const bin = ((h[o] & 0x7f) << 24) | ((h[o + 1] & 0xff) << 16) | ((h[o + 2] & 0xff) << 8) | (h[o + 3] & 0xff);
+  return String(bin % 1000000).padStart(6, '0');
+};
+const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000');
+
+{
+  const docs = new Map();
+  const readDoc = async (k, fb = null) => (docs.has(k) ? structuredClone(docs.get(k)) : fb);
+  const writeDoc = async (k, v) => { docs.set(k, structuredClone(v)); };
+  const sleeps = [];
+  const handler = createAuthHandler({ readDoc, writeDoc, env: {}, sleep: async (ms) => { sleeps.push(ms); } });
+  const ev = (method, path, body, headers = {}) => ({
+    httpMethod: method,
+    path: `/.netlify/functions/auth${path}`,
+    headers: { host: 'radha.example', origin: 'https://radha.example', ...headers },
+    body: body ? JSON.stringify(body) : undefined
+  });
+  const secret = [...nodeCrypto.randomBytes(32)].map((b) => B32[b % 32]).join('');
+  const salt = nodeCrypto.randomBytes(16);
+  const hash = nodeCrypto.pbkdf2Sync('correct-password', salt, 210000, 32, 'sha256');
+  const setupBody = () => ({
+    username: 'admin',
+    passwordSaltB64: salt.toString('base64'),
+    passwordHashB64: hash.toString('base64'),
+    totpSecret: secret,
+    totpCode: totpNow(secret)
+  });
+
+  await acheck('server status: setup required before one-time setup', async () => {
+    const r = await handler(ev('GET', '/status'));
+    const b = JSON.parse(r.body);
+    assert.equal(r.statusCode, 200);
+    assert.equal(b.setupRequired, true);
+    assert.equal(b.serverConfigured, false);
+    assert.equal(b.authenticated, false);
+  });
+  await acheck('server setup: cross-origin request refused, nothing saved', async () => {
+    const r = await handler(ev('POST', '/setup', setupBody(), { origin: 'https://evil.example' }));
+    assert.equal(r.statusCode, 403);
+    assert.equal(docs.size, 0);
+  });
+  await acheck('server setup: wrong Authenticator code refused, nothing saved', async () => {
+    const r = await handler(ev('POST', '/setup', { ...setupBody(), totpCode: wrongTotp(secret) }));
+    assert.equal(r.statusCode, 400);
+    assert.equal(docs.size, 0);
+    assert.equal(sleeps[sleeps.length - 1], 600);
+  });
+  await acheck('server setup: malformed password hash refused', async () => {
+    const r = await handler(ev('POST', '/setup', { ...setupBody(), passwordHashB64: '!!!' }));
+    assert.equal(r.statusCode, 400);
+    assert.equal(docs.size, 0);
+  });
+
+  let setupCookie = '';
+  await acheck('server setup: saves one fixed config and sets session cookie', async () => {
+    const r = await handler(ev('POST', '/setup', setupBody()));
+    assert.equal(r.statusCode, 200);
+    setupCookie = r.headers['set-cookie'];
+    assert.match(setupCookie, /RADHA_ADMIN_SESSION=/);
+    assert.match(setupCookie, /HttpOnly/);
+    const doc = docs.get('system/admin_auth_v1');
+    assert.equal(doc.setupCompleted, true);
+    assert.equal(doc.passHash, `${salt.toString('base64')}:${hash.toString('base64')}`);
+    assert.equal(doc.totpSecret, secret);
+    assert.ok(doc.sessionSecret);
+  });
+  await acheck('server status: configured, cookie authenticates, no secrets leaked', async () => {
+    const anon = JSON.parse((await handler(ev('GET', '/status'))).body);
+    assert.equal(anon.setupRequired, false);
+    assert.equal(anon.serverConfigured, true);
+    assert.equal(anon.authenticated, false); // new browser: sign-in, never setup
+    const r = await handler(ev('GET', '/status', null, { cookie: setupCookie.split(';')[0] }));
+    const b = JSON.parse(r.body);
+    assert.equal(b.authenticated, true);
+    assert.ok(!r.body.includes(secret));
+    assert.ok(!r.body.includes(hash.toString('base64')));
+    assert.ok(!r.body.includes(docs.get('system/admin_auth_v1').sessionSecret));
+  });
+  await acheck('server setup: second setup refused with 403', async () => {
+    const r = await handler(ev('POST', '/setup', setupBody()));
+    assert.equal(r.statusCode, 403);
+    assert.match(JSON.parse(r.body).error, /already completed/);
+  });
+  await acheck('server login: wrong password rejected with delay', async () => {
+    const before = sleeps.length;
+    const r = await handler(ev('POST', '/login', { password: 'wrong-password', totpCode: totpNow(secret) }));
+    assert.equal(r.statusCode, 401);
+    assert.equal(sleeps.length, before + 1);
+    assert.equal(sleeps[sleeps.length - 1], 600);
+  });
+  await acheck('server login: wrong Authenticator code rejected', async () => {
+    const r = await handler(ev('POST', '/login', { password: 'correct-password', totpCode: wrongTotp(secret) }));
+    assert.equal(r.statusCode, 401);
+  });
+  await acheck('server login: correct password + code, cookie length honours rememberMe', async () => {
+    const remembered = await handler(ev('POST', '/login',
+      { password: 'correct-password', totpCode: totpNow(secret), rememberMe: true }));
+    assert.equal(remembered.statusCode, 200);
+    assert.match(remembered.headers['set-cookie'], /Max-Age=2592000/);
+    const short = await handler(ev('POST', '/login',
+      { password: 'correct-password', totpCode: totpNow(secret), rememberMe: false }));
+    assert.equal(short.statusCode, 200);
+    assert.match(short.headers['set-cookie'], /Max-Age=43200/);
+  });
+  await acheck('shared async verify accepts blob-issued session (ai/cloud/push)', async () => {
+    const req = new Request('https://radha.example/api/cloud/state',
+      { headers: { cookie: setupCookie.split(';')[0] } });
+    assert.equal(await shared.verifySessionFromRequestAsync(req, { readDoc, env: {} }), 'admin');
+    assert.equal(await shared.isServerAuthConfigured({ readDoc, env: {} }), true);
+    const empty = async () => null;
+    assert.equal(await shared.isServerAuthConfigured({ readDoc: empty, env: {} }), false);
+    assert.equal(await shared.verifySessionFromRequestAsync(req, { readDoc: empty, env: {} }), null);
+  });
+  await acheck('server logout clears the cookie', async () => {
+    const r = await handler(ev('POST', '/logout', {}));
+    assert.equal(r.statusCode, 200);
+    assert.match(r.headers['set-cookie'], /Max-Age=0/);
+  });
+  await acheck('env config counts as configured, blocks setup, login works', async () => {
+    const env = {
+      RADHA_ADMIN_PASS_HASH: `${salt.toString('base64')}:${hash.toString('base64')}`,
+      RADHA_ADMIN_TOTP_SECRET: secret
+    };
+    const h2 = createAuthHandler({ readDoc: async () => null, writeDoc, env, sleep: async () => {} });
+    const status = JSON.parse((await h2(ev('GET', '/status'))).body);
+    assert.equal(status.serverConfigured, true);
+    assert.equal(status.serverEnvConfigured, true);
+    assert.equal(status.setupRequired, false);
+    assert.equal((await h2(ev('POST', '/setup', setupBody()))).statusCode, 403);
+    const login = await h2(ev('POST', '/login',
+      { password: 'correct-password', totpCode: totpNow(secret), rememberMe: true }));
+    assert.equal(login.statusCode, 200);
+  });
+}
+
+// 15. Client async auth API (src/auth.ts) against a stubbed /api/auth/*.
+{
+  const jsonStub = (status, obj) => ({ ok: status >= 200 && status < 300, status, json: async () => obj });
+  let fetchCalls = [];
+  const stubFetch = (impl) => {
+    fetchCalls = [];
+    globalThis.fetch = async (url, init) => { fetchCalls.push({ url, init }); return impl(url, init); };
+  };
+  const statusUnconfigured = () =>
+    jsonStub(200, { authenticated: false, setupRequired: true, serverConfigured: false, username: 'admin', totpEnabled: true });
+  const statusConfigured = () =>
+    jsonStub(200, { authenticated: false, setupRequired: false, serverConfigured: true, username: 'admin', totpEnabled: true });
+
+  // (a) Server already set up, brand-new browser: sign-in only, no setup QR.
+  backing.clear();
+  stubFetch((url) => (url.endsWith('/status') ? statusConfigured() : jsonStub(200, { authenticated: true })));
+  await acheck('client: server configured -> no setup, source server', async () => {
+    const st = await auth.getAuthStatus();
+    assert.equal(st.setupRequired, false);
+    assert.equal(st.source, 'server');
+    assert.equal(await auth.getSetupInfo(), null);
+  });
+  await acheck('client: server login sets offline marker; logout clears it', async () => {
+    await auth.login('any-password', '123456', true);
+    const marker = JSON.parse(backing.get('radha_vault_session_v1'));
+    assert.equal(marker.server, true);
+    stubFetch(() => { throw new Error('offline'); });
+    const st = await auth.getAuthStatus();
+    assert.equal(st.authenticated, true); // marker keeps UI unlocked offline
+    assert.equal(st.setupRequired, false);
+    stubFetch(() => jsonStub(200, { authenticated: false }));
+    await auth.logout();
+    assert.ok(fetchCalls.some((c) => c.url.endsWith('/logout')));
+    assert.equal(backing.has('radha_vault_session_v1'), false);
+  });
+  await acheck('client: server login wrong credentials -> clear error', async () => {
+    stubFetch((url) => (url.endsWith('/status') ? statusConfigured() : jsonStub(401, { error: 'x' })));
+    await assert.rejects(auth.login('bad-password', '000000', true), /Invalid password or Google Authenticator code/);
+  });
+
+  // (b) Nothing set up anywhere: setup once, saved to server.
+  backing.clear();
+  let setupPosted = null;
+  stubFetch((url, init) => {
+    if (url.endsWith('/status')) return statusUnconfigured();
+    if (url.endsWith('/setup')) { setupPosted = JSON.parse(init.body); return jsonStub(200, { authenticated: true }); }
+    return jsonStub(404, {});
+  });
+  await acheck('client: first setup completes locally and posts config to server', async () => {
+    const st = await auth.getAuthStatus();
+    assert.equal(st.setupRequired, true);
+    assert.equal(st.source, 'server');
+    const info = await auth.getSetupInfo();
+    assert.ok(info.manualKey);
+    await auth.completeSetup('new-password-1', totpNow(info.manualKey));
+    assert.equal(setupPosted.totpSecret, info.manualKey);
+    assert.ok(setupPosted.passwordSaltB64 && setupPosted.passwordHashB64);
+    assert.equal(JSON.parse(backing.get('radha_vault_cfg_v1')).setupCompleted, true);
+  });
+
+  // (c) Setup raced another browser: 403 -> clear error, local vault dropped.
+  backing.clear();
+  stubFetch((url) => (url.endsWith('/status') ? statusUnconfigured() : jsonStub(403, { error: 'already' })));
+  await acheck('client: setup 403 clears just-created vault, tells user to sign in', async () => {
+    const info = await auth.getSetupInfo();
+    await assert.rejects(
+      auth.completeSetup('new-password-1', totpNow(info.manualKey)),
+      /already completed.*existing password/
+    );
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+  });
+
+  // (d) Current browser with old local vault: no re-setup, migrates on login.
+  backing.clear();
+  const oldInfo = auth.getStandaloneSetupInfo();
+  await auth.completeStandaloneSetup('old-password-123', totpNow(oldInfo.manualKey));
+  backing.delete('radha_vault_session_v1');
+  setupPosted = null;
+  stubFetch((url, init) => {
+    if (url.endsWith('/status')) return statusUnconfigured();
+    if (url.endsWith('/setup')) { setupPosted = JSON.parse(init.body); return jsonStub(200, { authenticated: true }); }
+    return jsonStub(404, {});
+  });
+  await acheck('client: existing local vault -> unlock (no setup), login migrates it', async () => {
+    const st = await auth.getAuthStatus();
+    assert.equal(st.setupRequired, false);
+    assert.equal(st.source, 'local');
+    assert.equal(st.authenticated, false);
+    assert.equal(await auth.getSetupInfo(), null);
+    await auth.login('old-password-123', totpNow(oldInfo.manualKey), true);
+    assert.equal(setupPosted.totpSecret, oldInfo.manualKey); // same Authenticator entry
+    assert.equal(auth.getStandaloneAuthStatus().authenticated, true);
+  });
+  await acheck('client: offline falls back to local vault login', async () => {
+    backing.delete('radha_vault_session_v1');
+    stubFetch(() => { throw new Error('offline'); });
+    const st = await auth.getAuthStatus();
+    assert.equal(st.source, 'local');
+    assert.equal(st.setupRequired, false);
+    await auth.login('old-password-123', totpNow(oldInfo.manualKey), true);
+    assert.equal(auth.getStandaloneAuthStatus().authenticated, true);
+  });
+
+  // (e) Offline first setup still works locally (migrates later).
+  backing.clear();
+  stubFetch(() => { throw new Error('offline'); });
+  await acheck('client: offline first setup keeps local vault', async () => {
+    const info = await auth.getSetupInfo();
+    assert.ok(info.manualKey);
+    await auth.completeSetup('offline-pass-1', totpNow(info.manualKey));
+    assert.equal(JSON.parse(backing.get('radha_vault_cfg_v1')).setupCompleted, true);
+  });
+}
+
 console.log(`\nAll ${passed} checks passed.`);

@@ -1,7 +1,34 @@
+// Server-side admin auth: ONE fixed setup for every browser/device.
+//
+// Config resolution (shared.mjs loadAdminAuthConfig):
+//   1. Env vars RADHA_ADMIN_PASS_HASH + RADHA_ADMIN_TOTP_SECRET, if set.
+//   2. The one-time setup stored in the cloud doc 'system/admin_auth_v1'
+//      (Netlify Blobs, or Upstash when configured), written by POST /setup.
+// Once either exists, /setup is permanently refused (403) and every new
+// browser just signs in with the same password + Google Authenticator code.
+//
+// Endpoints (redirected from /api/auth/*):
+//   GET  /status  -> { authenticated, setupRequired, serverConfigured, username, totpEnabled }
+//   POST /setup   -> only while unconfigured; verifies the TOTP code against
+//                    the supplied secret before saving, then sets the cookie
+//   POST /login   -> password (PBKDF2) + TOTP, sets signed session cookie
+//   POST /logout  -> clears the cookie
 import crypto from 'node:crypto';
+import {
+  ADMIN_AUTH_DOC_KEY,
+  SESSION_COOKIE_NAME,
+  getSessionCookieToken,
+  getSessionSigningSecret,
+  loadAdminAuthConfig,
+  readCloudDoc,
+  signSessionToken,
+  verifySessionToken,
+  writeCloudDoc
+} from './lib/shared.mjs';
 
-const COOKIE_NAME = 'RADHA_ADMIN_SESSION';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
+const ALREADY_SETUP_ERROR =
+  'Setup is already completed. Sign in with your existing password and Google Authenticator code.';
 
 function decodeBase32(input) {
   const clean = String(input || '')
@@ -59,58 +86,31 @@ function verifyPassword(rawPassword, storedHash) {
   const [saltB64, hashB64] = storedHash.split(':', 2);
   const salt = Buffer.from(saltB64, 'base64');
   const expected = Buffer.from(hashB64, 'base64');
+  if (salt.length < 8 || salt.length > 64 || expected.length < 16 || expected.length > 64) {
+    return false;
+  }
   const candidate = crypto.pbkdf2Sync(String(rawPassword), salt, 210000, expected.length, 'sha256');
   return candidate.length === expected.length && crypto.timingSafeEqual(candidate, expected);
 }
 
-function getSigningSecret(passHash, totpSecret) {
-  if (process.env.RADHA_SESSION_SECRET) {
-    return process.env.RADHA_SESSION_SECRET;
-  }
-  return crypto
-    .createHash('sha256')
-    .update(`radha-netlify-session:${passHash}:${totpSecret}`)
-    .digest('base64url');
+function isValidB64OfLength(value, minBytes, maxBytes) {
+  if (typeof value !== 'string' || !/^[A-Za-z0-9+/]+={0,2}$/.test(value)) return false;
+  const len = Buffer.from(value, 'base64').length;
+  return len >= minBytes && len <= maxBytes;
 }
 
-function signToken(username, expSec, signingSecret) {
-  const payload = `${username}.${expSec}`;
-  const sig = crypto.createHmac('sha256', signingSecret).update(payload).digest('base64url');
-  return `${payload}.${sig}`;
-}
-
-function verifyToken(token, signingSecret) {
-  if (!token || !signingSecret) return null;
-  const parts = token.split('.');
-  if (parts.length !== 3) return null;
-  const payload = `${parts[0]}.${parts[1]}`;
-  const expectedSig = crypto
-    .createHmac('sha256', signingSecret)
-    .update(payload)
-    .digest('base64url');
-  if (
-    expectedSig.length !== parts[2].length ||
-    !crypto.timingSafeEqual(Buffer.from(expectedSig), Buffer.from(parts[2]))
-  ) {
-    return null;
+// Same check the ai/cloud/push Browser-Vault allowance uses: the request must
+// come from a page on this very site (stops drive-by setup from other sites).
+function isSameOrigin(event) {
+  const headers = event.headers || {};
+  const origin = headers.origin || headers.Origin || headers.referer || headers.Referer || '';
+  const host = headers.host || headers.Host || '';
+  if (!origin || !host) return false;
+  try {
+    return new URL(origin).host === host;
+  } catch {
+    return false;
   }
-  const exp = Number(parts[1]);
-  if (!Number.isFinite(exp) || Math.floor(Date.now() / 1000) > exp) {
-    return null;
-  }
-  return parts[0];
-}
-
-function parseCookie(cookieHeader, name) {
-  if (!cookieHeader) return null;
-  const parts = cookieHeader.split(';');
-  for (const part of parts) {
-    const idx = part.indexOf('=');
-    if (idx === -1) continue;
-    const k = part.slice(0, idx).trim();
-    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
-  }
-  return null;
 }
 
 function jsonResponse(statusCode, payload, extraHeaders = {}) {
@@ -127,84 +127,207 @@ function jsonResponse(statusCode, payload, extraHeaders = {}) {
   };
 }
 
-export const handler = async (event) => {
-  const passHash = (process.env.RADHA_ADMIN_PASS_HASH || '').trim();
-  const totpSecret = (process.env.RADHA_ADMIN_TOTP_SECRET || '').trim();
-  const serverEnvConfigured = Boolean(passHash && totpSecret);
-  const path = event.path || '';
-  const method = (event.httpMethod || 'GET').toUpperCase();
+function sessionCookie(config, env, maxAgeSec) {
+  const expSec = Math.floor(Date.now() / 1000) + maxAgeSec;
+  const token = signSessionToken(config.username, expSec, getSessionSigningSecret(config, env));
+  return `${SESSION_COOKIE_NAME}=${encodeURIComponent(
+    token
+  )}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
+}
 
-  if (method === 'OPTIONS') {
-    return { statusCode: 204, headers: { allow: 'GET, POST, OPTIONS' }, body: '' };
-  }
+const REMEMBER_MAX_AGE_SEC = 30 * 24 * 60 * 60;
+const SESSION_MAX_AGE_SEC = 12 * 60 * 60;
 
-  // If Netlify Env Vars are NOT configured yet, tell frontend cleanly so it renders setup
-  if (!serverEnvConfigured) {
-    return jsonResponse(200, {
-      serverEnvConfigured: false,
-      authenticated: false,
-      setupRequired: true,
-      username: 'admin',
-      totpEnabled: true
-    });
-  }
+// Injectable for tests: stub readDoc/writeDoc/env/sleep, no Netlify needed.
+export function createAuthHandler({
+  readDoc = readCloudDoc,
+  writeDoc = writeCloudDoc,
+  env = process.env,
+  sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms)),
+  failureDelayMs = 600
+} = {}) {
+  return async (event) => {
+    const path = event.path || '';
+    const method = (event.httpMethod || 'GET').toUpperCase();
 
-  const signingSecret = getSigningSecret(passHash, totpSecret);
-  const cookieHeader = event.headers?.cookie || event.headers?.Cookie || '';
-  const token = parseCookie(cookieHeader, COOKIE_NAME);
-  const authedUser = verifyToken(token, signingSecret);
+    if (method === 'OPTIONS') {
+      return { statusCode: 204, headers: { allow: 'GET, POST, OPTIONS' }, body: '' };
+    }
 
-  if (method === 'GET' && path.endsWith('/status')) {
-    return jsonResponse(200, {
-      serverEnvConfigured: true,
-      lockFinalized: true,
-      authenticated: Boolean(authedUser),
-      setupRequired: false,
-      username: 'admin',
-      totpEnabled: true
-    });
-  }
-
-  if (path.endsWith('/setup-info') || path.endsWith('/complete-setup')) {
-    return jsonResponse(403, {
-      error: 'Single admin Authenticator is finalized. Sign in with your password and 6-digit code.'
-    });
-  }
-
-  if (method === 'POST' && path.endsWith('/login')) {
-    let body = {};
+    let config;
     try {
-      body = event.body ? JSON.parse(event.body) : {};
+      config = await loadAdminAuthConfig({ readDoc, env });
     } catch {
-      return jsonResponse(400, { error: 'Invalid JSON payload.' });
+      return jsonResponse(500, {
+        error: 'Sign-in service is temporarily unavailable. Please try again.'
+      });
+    }
+    const configured = Boolean(config);
+
+    if (method === 'GET' && path.endsWith('/status')) {
+      if (!configured) {
+        return jsonResponse(200, {
+          authenticated: false,
+          setupRequired: true,
+          serverConfigured: false,
+          serverEnvConfigured: false,
+          username: 'admin',
+          totpEnabled: true
+        });
+      }
+      const cookieHeader = event.headers?.cookie || event.headers?.Cookie || '';
+      const authedUser = verifySessionToken(
+        getSessionCookieToken(cookieHeader),
+        getSessionSigningSecret(config, env)
+      );
+      return jsonResponse(200, {
+        authenticated: Boolean(authedUser),
+        setupRequired: false,
+        serverConfigured: true,
+        serverEnvConfigured: config.source === 'env',
+        lockFinalized: true,
+        username: config.username,
+        totpEnabled: true
+      });
     }
 
-    const password = String(body.password || '');
-    const totpCode = String(body.totpCode || '');
-    const rememberMe = Boolean(body.rememberMe);
+    if (method === 'POST' && path.endsWith('/setup')) {
+      if (!isSameOrigin(event)) {
+        return jsonResponse(403, {
+          error: 'Setup must be done from the Radha Study Hall website itself.'
+        });
+      }
+      if (configured) {
+        return jsonResponse(403, { error: ALREADY_SETUP_ERROR });
+      }
 
-    if (!verifyPassword(password, passHash) || !verifyTotp(totpSecret, totpCode)) {
-      return jsonResponse(401, { error: 'Invalid password or Google Authenticator code.' });
+      let body = {};
+      try {
+        body = event.body ? JSON.parse(event.body) : {};
+      } catch {
+        return jsonResponse(400, { error: 'Invalid JSON payload.' });
+      }
+
+      const username = body.username === undefined ? 'admin' : String(body.username);
+      const passwordSaltB64 = String(body.passwordSaltB64 || '');
+      const passwordHashB64 = String(body.passwordHashB64 || '');
+      const totpSecret = String(body.totpSecret || '')
+        .trim()
+        .toUpperCase()
+        .replace(/[^A-Z2-7]/g, '');
+      const totpCode = String(body.totpCode || '');
+
+      if (!/^[A-Za-z0-9_-]{1,32}$/.test(username)) {
+        return jsonResponse(400, { error: 'Invalid username.' });
+      }
+      if (!isValidB64OfLength(passwordSaltB64, 8, 64) || !isValidB64OfLength(passwordHashB64, 16, 64)) {
+        return jsonResponse(400, { error: 'Invalid password data. Please try setup again.' });
+      }
+      if (totpSecret.length < 16 || totpSecret.length > 64 || decodeBase32(totpSecret).length < 10) {
+        return jsonResponse(400, { error: 'Invalid Authenticator key. Please try setup again.' });
+      }
+      // Prove the user actually linked this secret in Google Authenticator
+      // before it becomes the one fixed setup.
+      if (!verifyTotp(totpSecret, totpCode)) {
+        await sleep(failureDelayMs);
+        return jsonResponse(400, {
+          error: 'Invalid 6-digit Google Authenticator code. Check the code and try again.'
+        });
+      }
+
+      // Re-check right before writing, narrowing the double-setup race.
+      let latest;
+      try {
+        latest = await loadAdminAuthConfig({ readDoc, env });
+      } catch {
+        return jsonResponse(500, {
+          error: 'Sign-in service is temporarily unavailable. Please try again.'
+        });
+      }
+      if (latest) {
+        return jsonResponse(403, { error: ALREADY_SETUP_ERROR });
+      }
+
+      const doc = {
+        username,
+        passHash: `${passwordSaltB64}:${passwordHashB64}`,
+        totpSecret,
+        setupCompleted: true,
+        sessionSecret: crypto.randomBytes(32).toString('base64url'),
+        createdAt: new Date().toISOString()
+      };
+      try {
+        await writeDoc(ADMIN_AUTH_DOC_KEY, doc);
+      } catch {
+        return jsonResponse(500, {
+          error: 'Could not save the setup. Please try again.'
+        });
+      }
+
+      const savedConfig = { ...doc, source: 'blob' };
+      const maxAgeSec = body.rememberMe === false ? SESSION_MAX_AGE_SEC : REMEMBER_MAX_AGE_SEC;
+      return jsonResponse(
+        200,
+        {
+          authenticated: true,
+          setupRequired: false,
+          serverConfigured: true,
+          username,
+          totpEnabled: true
+        },
+        { 'set-cookie': sessionCookie(savedConfig, env, maxAgeSec) }
+      );
     }
 
-    const maxAgeSec = rememberMe ? 30 * 24 * 60 * 60 : 12 * 60 * 60;
-    const expSec = Math.floor(Date.now() / 1000) + maxAgeSec;
-    const sessionToken = signToken('admin', expSec, signingSecret);
-    const cookie = `${COOKIE_NAME}=${encodeURIComponent(
-      sessionToken
-    )}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
+    if (method === 'POST' && path.endsWith('/login')) {
+      if (!configured) {
+        return jsonResponse(409, {
+          error: 'First-time setup is required before sign-in.',
+          setupRequired: true,
+          serverConfigured: false
+        });
+      }
+      let body = {};
+      try {
+        body = event.body ? JSON.parse(event.body) : {};
+      } catch {
+        return jsonResponse(400, { error: 'Invalid JSON payload.' });
+      }
 
-    return jsonResponse(
-      200,
-      { authenticated: true, username: 'admin' },
-      { 'set-cookie': cookie }
-    );
-  }
+      const password = String(body.password || '');
+      const totpCode = String(body.totpCode || '');
+      const rememberMe = Boolean(body.rememberMe);
 
-  if (method === 'POST' && path.endsWith('/logout')) {
-    const clearCookie = `${COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
-    return jsonResponse(200, { authenticated: false }, { 'set-cookie': clearCookie });
-  }
+      const passwordOk = verifyPassword(password, config.passHash);
+      const totpOk = verifyTotp(config.totpSecret, totpCode);
+      if (!passwordOk || !totpOk) {
+        await sleep(failureDelayMs);
+        return jsonResponse(401, {
+          error: 'Invalid password or Google Authenticator code.'
+        });
+      }
 
-  return jsonResponse(404, { error: 'Auth endpoint not found.' });
-};
+      const maxAgeSec = rememberMe ? REMEMBER_MAX_AGE_SEC : SESSION_MAX_AGE_SEC;
+      return jsonResponse(
+        200,
+        { authenticated: true, username: config.username },
+        { 'set-cookie': sessionCookie(config, env, maxAgeSec) }
+      );
+    }
+
+    if (method === 'POST' && path.endsWith('/logout')) {
+      const clearCookie = `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=0`;
+      return jsonResponse(200, { authenticated: false }, { 'set-cookie': clearCookie });
+    }
+
+    // Legacy endpoints from the env-only era.
+    if (path.endsWith('/setup-info') || path.endsWith('/complete-setup')) {
+      if (configured) return jsonResponse(403, { error: ALREADY_SETUP_ERROR });
+      return jsonResponse(404, { error: 'Auth endpoint not found.' });
+    }
+
+    return jsonResponse(404, { error: 'Auth endpoint not found.' });
+  };
+}
+
+export const handler = createAuthHandler();

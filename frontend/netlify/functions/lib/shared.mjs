@@ -4,15 +4,69 @@ import * as webpushMod from 'web-push';
 
 const webpush = webpushMod.default || webpushMod;
 
-const COOKIE_NAME = 'RADHA_ADMIN_SESSION';
+export const SESSION_COOKIE_NAME = 'RADHA_ADMIN_SESSION';
+const COOKIE_NAME = SESSION_COOKIE_NAME;
 
-function getSigningSecret(passHash, totpSecret) {
-  if (process.env.RADHA_SESSION_SECRET) {
-    return process.env.RADHA_SESSION_SECRET;
-  }
+// One fixed admin setup for every browser: the config (password hash + TOTP
+// secret + session signing secret) lives server-side in this cloud doc,
+// written once by POST /api/auth/setup. Env vars, when set, take precedence.
+export const ADMIN_AUTH_DOC_KEY = 'system/admin_auth_v1';
+
+export function getEnvAdminAuthConfig(env = process.env) {
+  const passHash = (env.RADHA_ADMIN_PASS_HASH || '').trim();
+  const totpSecret = (env.RADHA_ADMIN_TOTP_SECRET || '').trim();
+  if (!passHash || !totpSecret) return null;
+  return {
+    username: 'admin',
+    passHash,
+    totpSecret,
+    sessionSecret: (env.RADHA_SESSION_SECRET || '').trim() || null,
+    source: 'env'
+  };
+}
+
+export function normalizeStoredAdminAuth(doc) {
+  if (!doc || typeof doc !== 'object' || doc.setupCompleted !== true) return null;
+  const passHash = typeof doc.passHash === 'string' ? doc.passHash.trim() : '';
+  const totpSecret =
+    typeof doc.totpSecret === 'string'
+      ? doc.totpSecret.trim().toUpperCase().replace(/[^A-Z2-7]/g, '')
+      : '';
+  const [saltB64, hashB64] = passHash.split(':', 2);
+  if (!saltB64 || !hashB64 || totpSecret.length < 16) return null;
+  const saltBytes = Buffer.from(saltB64, 'base64').length;
+  const hashBytes = Buffer.from(hashB64, 'base64').length;
+  if (saltBytes < 8 || saltBytes > 64 || hashBytes < 16 || hashBytes > 64) return null;
+  const username =
+    typeof doc.username === 'string' && /^[A-Za-z0-9_-]{1,32}$/.test(doc.username)
+      ? doc.username
+      : 'admin';
+  return {
+    username,
+    passHash,
+    totpSecret,
+    sessionSecret:
+      typeof doc.sessionSecret === 'string' && doc.sessionSecret ? doc.sessionSecret : null,
+    source: 'blob'
+  };
+}
+
+// Env config wins; otherwise the one-time setup stored in the cloud doc.
+// Throws if the doc store itself is unreachable (callers decide fail-open/closed).
+export async function loadAdminAuthConfig({ readDoc = readCloudDoc, env = process.env } = {}) {
+  const envConfig = getEnvAdminAuthConfig(env);
+  if (envConfig) return envConfig;
+  const doc = await readDoc(ADMIN_AUTH_DOC_KEY, null);
+  return normalizeStoredAdminAuth(doc);
+}
+
+export function getSessionSigningSecret(config, env = process.env) {
+  const envSecret = (env.RADHA_SESSION_SECRET || '').trim();
+  if (envSecret) return envSecret;
+  if (config?.sessionSecret) return config.sessionSecret;
   return crypto
     .createHash('sha256')
-    .update(`radha-netlify-session:${passHash}:${totpSecret}`)
+    .update(`radha-netlify-session:${config.passHash}:${config.totpSecret}`)
     .digest('base64url');
 }
 
@@ -23,12 +77,28 @@ function parseCookie(cookieHeader, name) {
     const idx = part.indexOf('=');
     if (idx === -1) continue;
     const k = part.slice(0, idx).trim();
-    if (k === name) return decodeURIComponent(part.slice(idx + 1).trim());
+    if (k === name) {
+      try {
+        return decodeURIComponent(part.slice(idx + 1).trim());
+      } catch {
+        return part.slice(idx + 1).trim();
+      }
+    }
   }
   return null;
 }
 
-function verifyToken(token, signingSecret) {
+export function getSessionCookieToken(cookieHeader) {
+  return parseCookie(cookieHeader, COOKIE_NAME);
+}
+
+export function signSessionToken(username, expSec, signingSecret) {
+  const payload = `${username}.${expSec}`;
+  const sig = crypto.createHmac('sha256', signingSecret).update(payload).digest('base64url');
+  return `${payload}.${sig}`;
+}
+
+export function verifySessionToken(token, signingSecret) {
   if (!token || !signingSecret) return null;
   const parts = token.split('.');
   if (parts.length !== 3) return null;
@@ -50,15 +120,37 @@ function verifyToken(token, signingSecret) {
   return parts[0];
 }
 
+// Sync, env-config only (original behaviour; kept for existing callers).
 export function verifySessionFromRequest(req) {
-  const passHash = (process.env.RADHA_ADMIN_PASS_HASH || '').trim();
-  const totpSecret = (process.env.RADHA_ADMIN_TOTP_SECRET || '').trim();
-  if (!passHash || !totpSecret) return null;
+  const config = getEnvAdminAuthConfig();
+  if (!config) return null;
+  const token = getSessionCookieToken(req.headers.get('cookie') || '');
+  return verifySessionToken(token, getSessionSigningSecret(config));
+}
 
-  const signingSecret = getSigningSecret(passHash, totpSecret);
-  const cookieHeader = req.headers.get('cookie') || '';
-  const token = parseCookie(cookieHeader, COOKIE_NAME);
-  return verifyToken(token, signingSecret);
+// Async: also accepts sessions issued under the stored (blob) admin config.
+export async function verifySessionFromRequestAsync(req, deps = {}) {
+  let config;
+  try {
+    config = await loadAdminAuthConfig(deps);
+  } catch {
+    return null; // cannot verify -> not authenticated
+  }
+  if (!config) return null;
+  const token = getSessionCookieToken(req.headers.get('cookie') || '');
+  return verifySessionToken(token, getSessionSigningSecret(config, deps.env || process.env));
+}
+
+// True once setup exists anywhere (env or stored doc). The same-origin
+// Browser-Vault allowance in ai/cloud/push applies ONLY while this is false.
+// Fails closed (true) if the doc store is unreachable, so an outage can never
+// silently open cloud/AI/push to unauthenticated same-origin requests.
+export async function isServerAuthConfigured(deps = {}) {
+  try {
+    return Boolean(await loadAdminAuthConfig(deps));
+  } catch {
+    return true;
+  }
 }
 
 export function jsonRes(status, data) {

@@ -1,7 +1,17 @@
 /**
- * Browser WebCrypto TOTP + PBKDF2 fallback used ONLY when no Spring Boot backend is attached
- * (for example, static-only Netlify hosting where /api/* redirects to index.html).
- * When the Spring Boot backend is running, all verification and seat storage occur strictly on the server.
+ * Admin auth: ONE fixed setup for every browser/device.
+ *
+ * The server (netlify/functions/auth.mjs) holds the admin config — password
+ * hash + Google Authenticator secret — either in env vars or in the one-time
+ * setup stored server-side, so a new browser only ever sees sign-in, never a
+ * fresh Authenticator setup. The async API at the bottom of this file
+ * (getAuthStatus / getSetupInfo / completeSetup / login / logout) is what the
+ * UI uses.
+ *
+ * The Browser WebCrypto vault below (radha_vault_cfg_v1) is the original
+ * per-browser setup. It still works as the offline fallback, and a browser
+ * that already has it migrates it to the server automatically on next login,
+ * keeping the same password and Authenticator entry.
  */
 
 const VAULT_STORAGE_KEY = 'radha_vault_cfg_v1';
@@ -238,4 +248,306 @@ export async function loginStandalone(password: string, totpCode: string, rememb
 export function logoutStandalone() {
   sessionStorage.removeItem(VAULT_SESSION_KEY);
   localStorage.removeItem(VAULT_SESSION_KEY);
+}
+
+// ---------------------------------------------------------------------------
+// Server-backed auth API (one fixed setup across browsers).
+// The local vault above remains the offline fallback + migration source.
+// ---------------------------------------------------------------------------
+
+export interface AuthStatus {
+  authenticated: boolean;
+  setupRequired: boolean;
+  username: string;
+  totpEnabled: boolean;
+  source: 'server' | 'local';
+}
+
+interface ServerAuthStatus {
+  authenticated: boolean;
+  setupRequired: boolean;
+  serverConfigured: boolean;
+  username: string;
+  totpEnabled: boolean;
+}
+
+interface LocalVaultPeek {
+  exists: boolean;
+  setupCompleted: boolean;
+  username: string;
+  sessionValid: boolean;
+  /** Session marker written after a successful server login (no local vault). */
+  serverSessionValid: boolean;
+  config: LocalVaultConfig | null;
+}
+
+// Read the local vault WITHOUT creating one (getOrCreateLocalVault would
+// invent a pending secret, which must not happen once the server is set up).
+function peekLocalVault(): LocalVaultPeek {
+  let cfg: LocalVaultConfig | null = null;
+  try {
+    const raw = localStorage.getItem(VAULT_STORAGE_KEY);
+    if (raw) cfg = JSON.parse(raw) as LocalVaultConfig;
+  } catch {
+    cfg = null;
+  }
+  let sessionValid = false;
+  let serverSessionValid = false;
+  try {
+    const sessRaw =
+      sessionStorage.getItem(VAULT_SESSION_KEY) || localStorage.getItem(VAULT_SESSION_KEY);
+    if (sessRaw) {
+      const parsed = JSON.parse(sessRaw);
+      if (parsed?.exp && Date.now() < parsed.exp) {
+        sessionValid = true;
+        serverSessionValid = parsed.server === true;
+      }
+    }
+  } catch {
+    sessionValid = false;
+  }
+  return {
+    exists: Boolean(cfg),
+    setupCompleted: Boolean(cfg?.setupCompleted),
+    username: cfg?.username || 'admin',
+    sessionValid,
+    serverSessionValid,
+    config: cfg
+  };
+}
+
+async function apiFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
+  const controller = new AbortController();
+  const timer = setTimeout(() => controller.abort(), timeoutMs);
+  try {
+    return await fetch(path, { credentials: 'include', ...init, signal: controller.signal });
+  } finally {
+    clearTimeout(timer);
+  }
+}
+
+// Null when the server cannot be reached or does not answer like the auth
+// function (offline, static hosting serving index.html, 5xx, ...).
+async function fetchServerStatus(): Promise<ServerAuthStatus | null> {
+  try {
+    const res = await apiFetch('/api/auth/status', { method: 'GET' }, 4000);
+    if (!res.ok) return null;
+    const data = await res.json();
+    if (!data || typeof data.setupRequired !== 'boolean') return null;
+    const serverConfigured =
+      typeof data.serverConfigured === 'boolean'
+        ? data.serverConfigured
+        : typeof data.serverEnvConfigured === 'boolean'
+          ? data.serverEnvConfigured
+          : !data.setupRequired;
+    return {
+      authenticated: Boolean(data.authenticated),
+      setupRequired: Boolean(data.setupRequired),
+      serverConfigured,
+      username: typeof data.username === 'string' && data.username ? data.username : 'admin',
+      totpEnabled: data.totpEnabled !== false
+    };
+  } catch {
+    return null;
+  }
+}
+
+function localAuthStatus(local: LocalVaultPeek): AuthStatus {
+  // A marker from a previous server login also keeps the UI unlocked offline,
+  // even in a browser that never had a local vault.
+  const authenticated =
+    local.sessionValid && (local.setupCompleted || local.serverSessionValid);
+  return {
+    authenticated,
+    setupRequired: !local.setupCompleted && !authenticated,
+    username: local.username,
+    totpEnabled: true,
+    source: 'local'
+  };
+}
+
+export async function getAuthStatus(): Promise<AuthStatus> {
+  const server = await fetchServerStatus();
+  const local = peekLocalVault();
+
+  if (server?.serverConfigured) {
+    // Setup already done once on the server: this browser only signs in.
+    return {
+      authenticated: server.authenticated,
+      setupRequired: false,
+      username: server.username,
+      totpEnabled: server.totpEnabled,
+      source: 'server'
+    };
+  }
+  if (server && !server.serverConfigured) {
+    if (local.setupCompleted) {
+      // This browser has the original setup; it migrates to the server on
+      // next login, so no new Authenticator setup is shown here either.
+      return {
+        authenticated: local.sessionValid,
+        setupRequired: false,
+        username: local.username,
+        totpEnabled: true,
+        source: 'local'
+      };
+    }
+    return {
+      authenticated: false,
+      setupRequired: true,
+      username: server.username,
+      totpEnabled: server.totpEnabled,
+      source: 'server'
+    };
+  }
+  // Server unreachable: fall back to whatever this browser already has.
+  return localAuthStatus(local);
+}
+
+export async function getSetupInfo(): Promise<{
+  username: string;
+  manualKey: string;
+  otpauthUri: string;
+} | null> {
+  const local = peekLocalVault();
+  if (local.setupCompleted) return null;
+  const server = await fetchServerStatus();
+  if (server?.serverConfigured) return null;
+  // Truly first setup (or offline with nothing set up): local secret/QR,
+  // exactly as before. completeSetup then saves it to the server.
+  return getStandaloneSetupInfo();
+}
+
+async function postSetupToServer(
+  cfg: LocalVaultConfig,
+  totpCode: string,
+  rememberMe?: boolean
+): Promise<Response> {
+  return apiFetch(
+    '/api/auth/setup',
+    {
+      method: 'POST',
+      headers: { 'content-type': 'application/json' },
+      body: JSON.stringify({
+        username: cfg.username,
+        passwordSaltB64: cfg.passwordSaltB64,
+        passwordHashB64: cfg.passwordHashB64,
+        totpSecret: cfg.totpSecret,
+        totpCode,
+        ...(rememberMe === undefined ? {} : { rememberMe })
+      })
+    },
+    8000
+  );
+}
+
+export async function completeSetup(password: string, code: string): Promise<void> {
+  if (peekLocalVault().setupCompleted) {
+    throw new Error(
+      'Setup is already completed on this device. Sign in with your password and Google Authenticator code.'
+    );
+  }
+  // Local first (verifies the Authenticator code, works offline), then save
+  // the same config to the server so every other browser reuses it.
+  await completeStandaloneSetup(password, code);
+  const cfg = peekLocalVault().config;
+  if (!cfg) return;
+
+  let res: Response;
+  try {
+    res = await postSetupToServer(cfg, code);
+  } catch {
+    // Offline: keep the local setup; it migrates on a later login.
+    return;
+  }
+  if (res.status === 403) {
+    // Another browser already finished the one fixed setup. Drop the vault
+    // just created here so the next open shows sign-in, not setup again.
+    resetStandaloneVault();
+    throw new Error(
+      'Setup is already completed. Sign in with your existing password and Google Authenticator code.'
+    );
+  }
+  // Any other server hiccup: keep the local setup (user is unlocked here);
+  // migration on next login will save it to the server.
+}
+
+function setLocalSessionMarker(remember: boolean) {
+  const maxAgeMs = remember ? 30 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
+  const sess = JSON.stringify({ exp: Date.now() + maxAgeMs, server: true });
+  if (remember) {
+    localStorage.setItem(VAULT_SESSION_KEY, sess);
+  } else {
+    localStorage.removeItem(VAULT_SESSION_KEY);
+    sessionStorage.setItem(VAULT_SESSION_KEY, sess);
+  }
+}
+
+export async function login(password: string, code: string, remember: boolean): Promise<void> {
+  const server = await fetchServerStatus();
+  const local = peekLocalVault();
+
+  if (server?.serverConfigured) {
+    let res: Response;
+    try {
+      res = await apiFetch(
+        '/api/auth/login',
+        {
+          method: 'POST',
+          headers: { 'content-type': 'application/json' },
+          body: JSON.stringify({ password, totpCode: code, rememberMe: remember })
+        },
+        8000
+      );
+    } catch {
+      // Connection dropped mid-login: local vault can still unlock offline.
+      if (local.setupCompleted) {
+        await loginStandalone(password, code, remember);
+        return;
+      }
+      throw new Error('Could not reach the sign-in service. Check your connection and try again.');
+    }
+    if (res.ok) {
+      setLocalSessionMarker(remember);
+      return;
+    }
+    if (res.status === 401) {
+      throw new Error('Invalid password or Google Authenticator code.');
+    }
+    throw new Error('Could not sign in right now. Please try again.');
+  }
+
+  if (server && !server.serverConfigured) {
+    if (!local.setupCompleted) {
+      throw new Error(
+        'First-time setup is required. Please complete setup with Google Authenticator first.'
+      );
+    }
+    await loginStandalone(password, code, remember);
+    // One-time migration: save this browser's existing setup to the server
+    // (same password + Authenticator entry) so new browsers reuse it.
+    // Best-effort: 403/network just means it is already done or will retry
+    // on the next login.
+    const cfg = peekLocalVault().config;
+    if (cfg) {
+      try {
+        await postSetupToServer(cfg, code, remember);
+      } catch {
+        // ignore; local login already succeeded
+      }
+    }
+    return;
+  }
+
+  // Server unreachable: local vault only.
+  await loginStandalone(password, code, remember);
+}
+
+export async function logout(): Promise<void> {
+  try {
+    await apiFetch('/api/auth/logout', { method: 'POST' }, 4000);
+  } catch {
+    // best-effort; local marker is cleared regardless
+  }
+  logoutStandalone();
 }

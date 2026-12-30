@@ -1,25 +1,27 @@
 import React, { useEffect, useMemo, useRef, useState, useSyncExternalStore } from 'react';
 import {
-  Armchair, BarChart3, Bell, BookOpen, CalendarCheck, Check, ChevronRight, ClipboardList,
-  CloudDownload, CloudUpload, Copy, Download, GraduationCap, Home, IndianRupee, ListOrdered,
-  Lock, LogOut, Megaphone, MessageCircle, MoreHorizontal, Plus, QrCode, Receipt,
-  Search, Send, Settings as SettingsIcon, Share2, Sparkles, Trash2, Upload, Users, Wallet,
-  Wrench, X,
+  AlarmClock, Armchair, ArrowRight, ArrowUpRight, BarChart3, Bell, BookOpen, Box, CalendarCheck,
+  CalendarClock, CalendarDays, Check, ChevronRight, CircleCheck, ClipboardList, Clock, CloudDownload,
+  CloudSun, CloudUpload, Coins, Copy, Database, Download, Eye, EyeOff, FileSpreadsheet, FileText,
+  Flower2, GraduationCap, History, Home, IndianRupee, KeyRound, LayoutGrid, ListOrdered, Lock,
+  LogOut, Megaphone, MessageCircle, Minus, Moon, MoreHorizontal, Phone, Plus, QrCode, Receipt,
+  RotateCcw, Search, Send, Settings as SettingsIcon, Share2, ShieldCheck, Snowflake, Sparkles,
+  Sun, Sunrise, Sunset, Trash2, TrendingUp, TriangleAlert, Upload, Users, Wallet, Wrench, X,
 } from 'lucide-react';
 import {
   HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, deriveStats,
   findSeat, getState, logActivity, subscribe, todayStr, uid, update,
 } from './store.ts';
 import { chat } from './bot.ts';
+import { completeSetup, getAuthStatus, getSetupInfo, login, logout } from './auth.ts';
 import {
-  completeStandaloneSetup, getStandaloneAuthStatus, getStandaloneSetupInfo,
-  loginStandalone, logoutStandalone,
-} from './auth.ts';
-import {
-  cloudPull, cloudPush, download, enablePush, exportSeatsXlsx, feeReminderText, requestNotifications, showNotification,
+  cloudPull, cloudPush, download, exportSeatsXlsx, feeReminderText, requestNotifications, showNotification,
   inr, qrSvg, seatsCsv, upiLink, waLink,
 } from './utils.ts';
 import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
+
+type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
+type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
 
 function useStore(): HallState {
   return useSyncExternalStore(subscribe, getState, getState);
@@ -42,138 +44,425 @@ const NAV: { id: Tab; label: string; icon: any }[] = [
 
 let toastFn: (msg: string) => void = () => {};
 const toast = (m: string) => toastFn(m);
-async function copyText(t: string, msg = 'Copied ✓') {
+async function copyText(t: string, msg = 'Copied') {
   try { await navigator.clipboard.writeText(t); toast(msg); }
   catch { toast('Copy failed'); }
 }
+const AVATAR_GRADS = [
+  'linear-gradient(140deg,#14a37c,#0b3d2e)', 'linear-gradient(140deg,#f59e0b,#b45309)',
+  'linear-gradient(140deg,#0ea5a4,#0e5540)', 'linear-gradient(140deg,#e07856,#9a3412)',
+  'linear-gradient(140deg,#5b8c5a,#2f5233)', 'linear-gradient(140deg,#c99a2c,#7c5a10)',
+];
+const avatarGrad = (name: string) =>
+  AVATAR_GRADS[[...name].reduce((a, c) => a + c.charCodeAt(0), 0) % AVATAR_GRADS.length];
 
-/* ---------------- unlock ---------------- */
-function Unlock({ onUnlocked }: { onUnlocked: () => void }) {
-  const [status] = useState(() => getStandaloneAuthStatus());
-  const [password, setPassword] = useState('');
-  const [code, setCode] = useState('');
-  const [remember, setRemember] = useState(true);
-  const [error, setError] = useState('');
-  const [busy, setBusy] = useState(false);
-  const setupInfo = useMemo(() => {
-    try { return status.setupRequired ? getStandaloneSetupInfo() : null; } catch { return null; }
-  }, [status.setupRequired]);
-  async function submit(e: React.FormEvent) {
-    e.preventDefault(); setBusy(true); setError('');
-    try {
-      if (status.setupRequired) await completeStandaloneSetup(password, code);
-      else await loginStandalone(password, code, remember);
-      onUnlocked();
-    } catch (err: any) { setError(err?.message || 'Unlock failed. Check password and code.'); }
-    finally { setBusy(false); }
-  }
-  return (
-    <div className="min-h-screen flex items-center justify-center p-4">
-      <form onSubmit={submit} className="card w-full max-w-sm p-7 space-y-4 rise">
-        <div className="text-center space-y-2">
-          <div className="mx-auto w-16 h-16 rounded-[22px] flex items-center justify-center text-white shadow-lg"
-            style={{ background: 'linear-gradient(135deg,#0e7a5f,#0b3d2e)' }}>
-            <BookOpen className="w-8 h-8" />
-          </div>
-          <h1 className="font-display text-2xl font-bold">Radha Study Hall</h1>
-          <p className="text-xs text-slate-500">
-            {status.setupRequired ? 'First-time setup: set a password and link Google Authenticator.' : 'Admin unlock — password + Google Authenticator code.'}
-          </p>
-        </div>
-        {setupInfo && (
-          <div className="text-xs bg-emerald-50 border border-emerald-200 rounded-2xl p-3 break-all text-center">
-            Authenticator manual key<br /><span className="font-mono font-bold text-sm">{setupInfo.manualKey}</span>
-            <div className="mt-2 flex justify-center" dangerouslySetInnerHTML={{ __html: qrSvg((setupInfo as any).otpauthUri || setupInfo.manualKey, 140) }} />
-          </div>
-        )}
-        <input type="password" required value={password} onChange={(e) => setPassword(e.target.value)}
-          placeholder="Admin password" autoComplete="current-password" className="input" />
-        <input inputMode="numeric" required value={code}
-          onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
-          placeholder="6-digit code" autoComplete="one-time-code"
-          className="input text-center tracking-[0.4em] font-bold" />
-        {!status.setupRequired && (
-          <label className="flex items-center gap-2 text-xs text-slate-600">
-            <input type="checkbox" checked={remember} onChange={(e) => setRemember(e.target.checked)} />
-            Keep this device signed in for 30 days
-          </label>
-        )}
-        {error && <p className="text-xs text-rose-700 bg-rose-50 border border-rose-200 rounded-xl px-3 py-2">{error}</p>}
-        <button disabled={busy} className="btn-primary w-full flex items-center justify-center gap-2">
-          <Lock className="w-4 h-4" /> {busy ? 'Checking…' : status.setupRequired ? 'Set up & unlock' : 'Unlock'}
-        </button>
-      </form>
-    </div>
-  );
+/* animated count-up */
+function useCountUp(value: number, ms = 750): number {
+  const [n, setN] = useState(0);
+  const prev = useRef(0);
+  useEffect(() => {
+    const from = prev.current; const start = performance.now();
+    let raf = 0;
+    const tick = (t: number) => {
+      const p = Math.min(1, (t - start) / ms);
+      const eased = 1 - Math.pow(1 - p, 3);
+      setN(Math.round(from + (value - from) * eased));
+      if (p < 1) raf = requestAnimationFrame(tick); else prev.current = value;
+    };
+    raf = requestAnimationFrame(tick);
+    return () => cancelAnimationFrame(raf);
+  }, [value, ms]);
+  return n;
 }
 
 /* ---------------- shared bits ---------------- */
-function Stat({ label, value, sub, accent }: { label: string; value: string; sub?: string; accent?: string }) {
+function LogoMark({ size = 44, orb = false }: { size?: number; orb?: boolean }) {
   return (
-    <div className="card p-4 rise">
-      <div className="text-[11px] font-bold uppercase tracking-wider text-slate-500">{label}</div>
-      <div className="font-display text-[26px] leading-tight font-bold" style={{ color: accent || 'var(--pine)' }}>{value}</div>
-      {sub && <div className="text-xs text-slate-500">{sub}</div>}
+    <div className={`icon-badge ${orb ? 'floaty' : ''}`} style={{
+      width: size, height: size, borderRadius: size * 0.34,
+      background: 'linear-gradient(145deg,#fbbf24,#d97706 55%,#0e7a5f 130%)',
+    }}>
+      <BookOpen style={{ width: size * 0.52, height: size * 0.52 }} strokeWidth={2.2} />
     </div>
   );
 }
-function Donut({ pct, label }: { pct: number; label: string }) {
-  const r = 34, c = 2 * Math.PI * r;
+function Stat({ label, value, format, sub, icon: Icon, grad, delay = 0 }: {
+  label: string; value: number; format?: (n: number) => string; sub?: string;
+  icon: any; grad: string; delay?: number;
+}) {
+  const n = useCountUp(value);
   return (
-    <div className="relative w-[92px] h-[92px] shrink-0">
-      <svg viewBox="0 0 84 84" className="w-full h-full -rotate-90">
-        <circle cx="42" cy="42" r={r} fill="none" stroke="#e7f4ee" strokeWidth="10" />
-        <circle cx="42" cy="42" r={r} fill="none" stroke="url(#g1)" strokeWidth="10" strokeLinecap="round"
-          strokeDasharray={`${(pct / 100) * c} ${c}`} style={{ transition: 'stroke-dasharray .8s cubic-bezier(.16,1,.3,1)' }} />
-        <defs><linearGradient id="g1"><stop offset="0%" stopColor="#0e7a5f" /><stop offset="100%" stopColor="#d97706" /></linearGradient></defs>
+    <div className="card tilt rise p-4 sm:p-5 overflow-hidden" style={{ animationDelay: `${delay}ms` }}>
+      <div className="flex items-start justify-between gap-2">
+        <div className="text-[11px] font-extrabold uppercase tracking-[0.12em] text-slate-500">{label}</div>
+        <div className="icon-badge w-9 h-9 !rounded-xl" style={{ background: grad }}>
+          <Icon className="w-[18px] h-[18px]" />
+        </div>
+      </div>
+      <div className="font-display text-[30px] sm:text-[34px] leading-none font-bold text-pine-800 mt-1">
+        {format ? format(n) : n}
+      </div>
+      {sub && <div className="text-xs text-slate-600 mt-1.5 leading-snug">{sub}</div>}
+    </div>
+  );
+}
+function Donut({ pct, label, size = 118, dark = false }: { pct: number; label: string; size?: number; dark?: boolean }) {
+  const r = 40, c = 2 * Math.PI * r;
+  const shown = useCountUp(pct, 900);
+  const gid = useMemo(() => `ring-${Math.random().toString(36).slice(2, 8)}`, []);
+  return (
+    <div className="relative shrink-0" style={{ width: size, height: size }}>
+      <svg viewBox="0 0 96 96" className="w-full h-full -rotate-90 ring-glow">
+        <circle cx="48" cy="48" r={r} fill="none" stroke={dark ? 'rgba(255,255,255,.16)' : '#e7f4ee'} strokeWidth="10" />
+        <circle cx="48" cy="48" r={r} fill="none" stroke={`url(#${gid})`} strokeWidth="10" strokeLinecap="round"
+          strokeDasharray={`${(pct / 100) * c} ${c}`} style={{ transition: 'stroke-dasharray .9s cubic-bezier(.16,1,.3,1)' }} />
+        <defs>
+          <linearGradient id={gid} x1="0" y1="0" x2="1" y2="1">
+            <stop offset="0%" stopColor="#14a37c" /><stop offset="60%" stopColor="#f59e0b" /><stop offset="100%" stopColor="#d97706" />
+          </linearGradient>
+        </defs>
       </svg>
       <div className="absolute inset-0 flex flex-col items-center justify-center">
-        <span className="font-display font-bold text-lg">{pct}%</span>
-        <span className="text-[9px] uppercase tracking-wider text-slate-500">{label}</span>
+        <span className={`font-display font-bold leading-none ${dark ? 'text-white' : 'text-pine-800'}`} style={{ fontSize: size * 0.24 }}>{shown}%</span>
+        <span className={`text-[9px] font-bold uppercase tracking-[0.16em] mt-1 ${dark ? 'text-emerald-100/80' : 'text-slate-500'}`}>{label}</span>
       </div>
     </div>
   );
 }
-function Bars({ data }: { data: { label: string; value: number }[] }) {
+function Bars({ data, money = true }: { data: { label: string; value: number }[]; money?: boolean }) {
   const max = Math.max(1, ...data.map((d) => d.value));
   return (
-    <div className="flex items-end gap-2 h-28 pt-2">
+    <div className="flex items-end gap-2 sm:gap-3 h-32 pt-3">
       {data.map((d, i) => (
-        <div key={i} className="flex-1 flex flex-col items-center gap-1 min-w-0">
-          <span className="text-[10px] font-bold text-emerald-800">{d.value ? inr(d.value) : ''}</span>
-          <div className="w-full rounded-t-xl transition-all duration-700"
-            style={{ height: `${Math.max(4, (d.value / max) * 72)}px`, background: 'linear-gradient(180deg,#14a37c,#0b3d2e)' }} />
-          <span className="text-[10px] text-slate-500">{d.label}</span>
+        <div key={i} className="flex-1 flex flex-col items-center gap-1.5 min-w-0 h-full justify-end">
+          <span className="text-[10px] font-bold text-pine-700 truncate max-w-full">
+            {d.value ? (money ? inr(d.value) : d.value) : ''}
+          </span>
+          <div className="w-full max-w-[44px] rounded-t-[10px] bar-grow"
+            style={{
+              height: `${Math.max(5, (d.value / max) * 74)}px`, animationDelay: `${i * 70}ms`,
+              background: i === data.length - 1
+                ? 'linear-gradient(180deg,#fbbf24,#d97706)'
+                : 'linear-gradient(180deg,#14a37c,#0b3d2e)',
+              boxShadow: 'inset 0 2px 0 rgba(255,255,255,.45), 0 10px 16px -10px rgba(11,61,46,.6)',
+            }} />
+          <span className="text-[10px] font-semibold text-slate-500 truncate max-w-full">{d.label}</span>
         </div>
       ))}
     </div>
   );
 }
-function Empty({ text }: { text: string }) {
-  return <div className="text-center py-10 text-sm text-slate-500">{text}</div>;
-}
-function Sheet({ title, onClose, children }: { title: string; onClose: () => void; children: React.ReactNode }) {
+function Empty({ icon: Icon = Sparkles, title, text, action }: {
+  icon?: any; title?: string; text: string; action?: React.ReactNode;
+}) {
   return (
-    <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/45 backdrop-blur-sm sm:p-4" onClick={onClose}>
-      <div className="bg-[#fffdf8] w-full max-w-lg max-h-[92vh] overflow-y-auto rounded-t-[26px] sm:rounded-[26px] p-5 pop"
-        onClick={(e) => e.stopPropagation()}>
-        <div className="flex items-center justify-between mb-4">
-          <h3 className="font-display font-bold text-lg">{title}</h3>
-          <button onClick={onClose} className="btn-ghost !p-2 !rounded-full"><X className="w-4 h-4" /></button>
+    <div className="text-center py-10 px-4 rise">
+      <div className="mx-auto w-[72px] h-[72px] rounded-[24px] flex items-center justify-center floaty-slow"
+        style={{ background: 'linear-gradient(150deg,#e7f4ee,#fdf3e0)', border: '1.5px dashed rgba(14,122,95,.4)' }}>
+        <Icon className="w-8 h-8 text-pine-600" strokeWidth={1.6} />
+      </div>
+      {title && <div className="font-display font-bold text-lg text-pine-800 mt-4">{title}</div>}
+      <p className="text-sm text-slate-600 mt-1 max-w-sm mx-auto">{text}</p>
+      {action && <div className="mt-4 flex justify-center">{action}</div>}
+    </div>
+  );
+}
+function Sheet({ title, sub, onClose, children, drawer = false }: {
+  title: string; sub?: string; onClose: () => void; children: React.ReactNode; drawer?: boolean;
+}) {
+  useEffect(() => {
+    const onKey = (e: KeyboardEvent) => { if (e.key === 'Escape') onClose(); };
+    window.addEventListener('keydown', onKey);
+    document.body.style.overflow = 'hidden';
+    return () => { window.removeEventListener('keydown', onKey); document.body.style.overflow = ''; };
+  }, [onClose]);
+  return (
+    <div className={`fixed inset-0 z-[60] flex ${drawer ? 'items-end sm:items-stretch sm:justify-end' : 'items-end sm:items-center justify-center sm:p-5'}`}>
+      <div className="absolute inset-0 bg-pine-950/55 backdrop-blur-[6px] fade-in" onClick={onClose} />
+      <div role="dialog" aria-label={title}
+        className={`relative bg-paper w-full overflow-y-auto shadow-lift
+          ${drawer
+            ? 'sheet-up anim-drawer max-h-[94dvh] sm:max-h-none sm:h-full sm:max-w-[440px] rounded-t-[28px] sm:rounded-none sm:rounded-l-[28px] p-5 sm:p-7 pb-[max(1.25rem,env(safe-area-inset-bottom))]'
+            : 'sheet-up anim-pop max-w-lg max-h-[92dvh] rounded-t-[28px] sm:rounded-[28px] p-5 sm:p-6 pb-[max(1.25rem,env(safe-area-inset-bottom))]'}`}>
+        <div className="sm:hidden mx-auto w-11 h-1.5 rounded-full bg-pine-800/15 mb-4" />
+        <div className="flex items-start justify-between gap-3 mb-5">
+          <div>
+            <h3 className="font-display font-bold text-[22px] leading-tight text-pine-900">{title}</h3>
+            {sub && <p className="text-xs text-slate-600 mt-0.5">{sub}</p>}
+          </div>
+          <button onClick={onClose} aria-label="Close"
+            className="btn-ghost !min-h-[40px] !p-0 w-10 h-10 !rounded-full shrink-0"><X className="w-[18px] h-[18px]" /></button>
         </div>
         {children}
       </div>
     </div>
   );
 }
-function PageTitle({ title, sub, action }: { title: string; sub?: string; action?: React.ReactNode }) {
+function PageTitle({ eyebrow, title, sub, action }: {
+  eyebrow?: string; title: string; sub?: string; action?: React.ReactNode;
+}) {
   return (
-    <div className="flex items-end justify-between gap-3 mb-4 rise">
-      <div>
-        <h2 className="font-display text-[28px] leading-none font-bold" style={{ color: 'var(--pine)' }}>{title}</h2>
-        {sub && <p className="text-sm text-slate-500 mt-1">{sub}</p>}
+    <div className="flex flex-wrap items-end justify-between gap-3 mb-5 rise">
+      <div className="min-w-0">
+        {eyebrow && <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold-400 mb-1">{eyebrow}</div>}
+        <h2 className="font-display text-[32px] sm:text-[38px] leading-none font-bold text-cream">{title}</h2>
+        {sub && <p className="text-sm text-emerald-50/75 mt-1.5">{sub}</p>}
       </div>
       {action}
+    </div>
+  );
+}
+function CardHead({ icon: Icon, title, sub, right }: { icon: any; title: string; sub?: string; right?: React.ReactNode }) {
+  return (
+    <div className="flex items-start justify-between gap-3 mb-4">
+      <div className="flex items-center gap-3 min-w-0">
+        <div className="icon-badge w-10 h-10" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+          <Icon className="w-5 h-5" />
+        </div>
+        <div className="min-w-0">
+          <h3 className="font-display font-bold text-lg leading-tight text-pine-900">{title}</h3>
+          {sub && <p className="text-xs text-slate-600">{sub}</p>}
+        </div>
+      </div>
+      {right}
+    </div>
+  );
+}
+function Switch({ checked, onChange, label }: { checked: boolean; onChange: (v: boolean) => void; label: string }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} aria-label={label}
+      className="switch" onClick={() => onChange(!checked)} />
+  );
+}
+function SearchBox({ value, onChange, placeholder }: { value: string; onChange: (v: string) => void; placeholder: string }) {
+  return (
+    <div className="search-wrap">
+      <Search />
+      <input className="input" placeholder={placeholder} value={value} onChange={(e) => onChange(e.target.value)} />
+    </div>
+  );
+}
+
+/* ---------------- splash + unlock ---------------- */
+function MiniHall({ className = '' }: { className?: string }) {
+  const tiles = [
+    1, 1, 0, 1, 2, 1, 0, 1, 1, 0,
+    1, 0, 1, 1, 1, 0, 2, 1, 0, 1,
+    0, 1, 1, 2, 1, 1, 0, 1, 1, 1,
+    1, 1, 0, 1, 0, 1, 1, 0, 1, 2,
+  ];
+  return (
+    <div className={`hall-stage ${className}`} aria-hidden>
+      <div className="grid grid-cols-10 gap-[5px] p-3 rounded-[22px]"
+        style={{
+          transform: 'rotateX(38deg) rotateZ(-7deg)', transformStyle: 'preserve-3d',
+          background: 'linear-gradient(160deg, rgba(255,255,255,.14), rgba(255,255,255,.04))',
+          border: '1px solid rgba(255,255,255,.22)',
+          boxShadow: '0 40px 60px -30px rgba(0,0,0,.65), inset 0 1px 0 rgba(255,255,255,.3)',
+        }}>
+        {tiles.map((t, i) => (
+          <div key={i} className="aspect-[4/3] rounded-[5px]"
+            style={{
+              background: t === 1 ? 'linear-gradient(145deg,#1db98a,#0b5c46)'
+                : t === 2 ? 'linear-gradient(145deg,#fbbf24,#d97706)'
+                : 'linear-gradient(145deg,rgba(255,255,255,.92),rgba(231,244,238,.75))',
+              boxShadow: '0 3px 0 rgba(0,0,0,.35), inset 0 1px 0 rgba(255,255,255,.6)',
+              transform: `translateZ(${t === 0 ? 0 : 7}px)`,
+            }} />
+        ))}
+      </div>
+    </div>
+  );
+}
+function Splash({ hallName }: { hallName: string }) {
+  return (
+    <div className="min-h-dvh hero-grad text-white relative overflow-hidden flex flex-col items-center justify-center px-6 py-12 text-center">
+      <div className="orb w-72 h-72 -top-24 -right-20 bg-gold-400/30 floaty-slow" />
+      <div className="orb w-80 h-80 -bottom-32 -left-24 bg-emerald-400/25" />
+      <div className="relative rise flex flex-col items-center">
+        <LogoMark size={76} orb />
+        <h1 className="font-display text-4xl sm:text-5xl font-bold mt-6">{hallName}</h1>
+        <p className="text-emerald-100/90 text-sm mt-2 tracking-wide">Every seat. Every student. One beautiful hall.</p>
+        <MiniHall className="w-[min(340px,82vw)] mt-8 opacity-90" />
+        <div className="mt-9 w-48 h-[5px] rounded-full bg-white/15 overflow-hidden">
+          <div className="h-full w-[38%] rounded-full load-bar" style={{ background: 'linear-gradient(90deg,#14a37c,#fbbf24,#d97706)' }} />
+        </div>
+        <p className="text-[11px] font-bold uppercase tracking-[0.22em] text-emerald-100/70 mt-4">Securing your hall</p>
+      </div>
+    </div>
+  );
+}
+function Unlock({ status, hallName, onUnlocked }: {
+  status: AuthStatus; hallName: string; onUnlocked: () => void;
+}) {
+  const setup = status.setupRequired;
+  const [password, setPassword] = useState('');
+  const [confirm, setConfirm] = useState('');
+  const [showPw, setShowPw] = useState(false);
+  const [code, setCode] = useState('');
+  const [remember, setRemember] = useState(true);
+  const [error, setError] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [setupInfo, setSetupInfo] = useState<SetupInfo>(null);
+  const [setupLoading, setSetupLoading] = useState(setup);
+  useEffect(() => {
+    if (!setup) return;
+    let live = true;
+    getSetupInfo()
+      .then((info) => { if (live) setSetupInfo(info); })
+      .catch((e: any) => { if (live) setError(e?.message || 'Could not load the setup details. Please refresh and try again.'); })
+      .finally(() => { if (live) setSetupLoading(false); });
+    return () => { live = false; };
+  }, [setup]);
+  async function submit(e: React.FormEvent) {
+    e.preventDefault(); setError('');
+    if (setup && password.length < 8) { setError('Choose a password of at least 8 characters.'); return; }
+    if (setup && password !== confirm) { setError('The two passwords do not match. Please check and try again.'); return; }
+    if (code.length !== 6) { setError('Enter the 6-digit code from Google Authenticator.'); return; }
+    setBusy(true);
+    try {
+      if (setup) await completeSetup(password, code);
+      else await login(password, code, remember);
+      onUnlocked();
+    } catch (err: any) {
+      setError(err?.message || 'Unlock failed. Please check your password and code, then try again.');
+    } finally { setBusy(false); }
+  }
+  const pwField = (label: string, value: string, set: (v: string) => void, auto: string, ph: string) => (
+    <div>
+      <label className="label">{label}</label>
+      <div className="relative">
+        <input type={showPw ? 'text' : 'password'} required value={value}
+          onChange={(e) => set(e.target.value)} placeholder={ph} autoComplete={auto} className="input !pr-12" />
+        <button type="button" aria-label={showPw ? 'Hide password' : 'Show password'}
+          className="absolute right-1.5 top-1/2 -translate-y-1/2 w-10 h-10 flex items-center justify-center rounded-xl text-slate-500 hover:text-pine-800"
+          onClick={() => setShowPw(!showPw)}>
+          {showPw ? <EyeOff className="w-5 h-5" /> : <Eye className="w-5 h-5" />}
+        </button>
+      </div>
+    </div>
+  );
+  return (
+    <div className="min-h-dvh lg:grid lg:grid-cols-[1.08fr_1fr]">
+      {/* brand / 3D hall panel */}
+      <section className="hero-grad text-white relative overflow-hidden px-6 pt-10 pb-8 lg:p-14 flex flex-col justify-center">
+        <div className="orb w-80 h-80 -top-28 -right-24 bg-gold-400/30 floaty-slow" />
+        <div className="orb w-64 h-64 bottom-[-90px] left-[-70px] bg-emerald-400/25" />
+        <div className="relative max-w-xl mx-auto w-full lg:mx-0">
+          <div className="flex items-center gap-3.5 rise">
+            <LogoMark size={54} orb />
+            <div>
+              <div className="font-display font-bold text-[22px] leading-none">{hallName}</div>
+              <div className="text-xs text-emerald-100/85 mt-1 flex items-center gap-1.5">
+                <ShieldCheck className="w-3.5 h-3.5 text-gold-300" /> Admin access · password + authenticator
+              </div>
+            </div>
+          </div>
+          <h1 className="font-display text-[34px] sm:text-5xl font-bold leading-[1.05] mt-7 rise" style={{ animationDelay: '80ms' }}>
+            Every seat.<br />Every student.<br />
+            <span className="text-gold-300">One beautiful hall.</span>
+          </h1>
+          <p className="text-emerald-50/90 text-sm sm:text-base leading-relaxed mt-4 max-w-md rise" style={{ animationDelay: '160ms' }}>
+            Seating, fees, attendance and the daily 9 PM report — managed in one place, with deepuu by your side.
+          </p>
+          <MiniHall className="w-[min(420px,100%)] mt-6 lg:mt-9 rise" />
+          <div className="flex flex-wrap gap-2 mt-7 rise" style={{ animationDelay: '240ms' }}>
+            {[
+              { icon: Armchair, t: '100 seats · AC + Non-AC' },
+              { icon: CalendarClock, t: 'Daily report at 9 PM' },
+              { icon: MessageCircle, t: 'deepuu assistant' },
+            ].map((c) => (
+              <span key={c.t} className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20 backdrop-blur">
+                <c.icon className="w-3.5 h-3.5 text-gold-300" /> {c.t}
+              </span>
+            ))}
+          </div>
+        </div>
+      </section>
+      {/* form panel */}
+      <section className="relative flex items-center justify-center px-4 py-8 lg:p-12">
+        <form onSubmit={submit} className="glass-layer w-full max-w-[440px] rounded-[30px] p-6 sm:p-8 space-y-4 rise">
+          <div>
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.2em] text-gold-600">
+              {setup ? 'First-time setup' : 'Welcome back'}
+            </div>
+            <h2 className="font-display text-[28px] font-bold text-pine-900 leading-tight mt-1">
+              {setup ? 'Set up your admin access' : 'Unlock your hall'}
+            </h2>
+            <p className="text-sm text-slate-600 mt-1">
+              {setup
+                ? 'Set a password and link Google Authenticator. You will do this only once — after that, every browser simply asks you to unlock.'
+                : 'Enter your admin password and the 6-digit code from Google Authenticator.'}
+            </p>
+          </div>
+          {setup && (
+            <div className="rounded-[22px] border border-pine-600/20 bg-pine-50/80 p-4">
+              {setupLoading ? (
+                <p className="text-sm text-slate-600 flex items-center gap-2">
+                  <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
+                  Preparing your authenticator key…
+                </p>
+              ) : setupInfo ? (
+                <>
+                  <ol className="text-[13px] text-slate-700 space-y-1.5 list-none">
+                    <li className="flex gap-2"><b className="text-pine-700">1.</b> Open Google Authenticator and tap <b>+</b></li>
+                    <li className="flex gap-2"><b className="text-pine-700">2.</b> Scan this QR code{setupInfo.username ? <> for <b>{setupInfo.username}</b></> : null}</li>
+                    <li className="flex gap-2"><b className="text-pine-700">3.</b> Enter the 6-digit code it shows, below</li>
+                  </ol>
+                  <div className="flex flex-col sm:flex-row items-center gap-4 mt-3">
+                    <div className="bg-white rounded-2xl p-2.5 shadow-soft shrink-0"
+                      dangerouslySetInnerHTML={{ __html: qrSvg(setupInfo.otpauthUri, 132) }} />
+                    <div className="min-w-0 text-center sm:text-left">
+                      <div className="label !mb-1">Or enter this key manually</div>
+                      <div className="font-mono font-bold text-[13px] break-all text-pine-900">{setupInfo.manualKey}</div>
+                      <button type="button" className="chip mt-2.5" onClick={() => copyText(setupInfo.manualKey, 'Setup key copied')}>
+                        <Copy className="w-3.5 h-3.5" /> Copy key
+                      </button>
+                    </div>
+                  </div>
+                </>
+              ) : (
+                <p className="text-sm text-rose-700">The setup key could not be loaded. Please refresh the page and try again.</p>
+              )}
+            </div>
+          )}
+          {pwField(setup ? 'Create admin password' : 'Admin password', password, setPassword,
+            setup ? 'new-password' : 'current-password', setup ? 'At least 8 characters' : 'Your password')}
+          {setup && pwField('Confirm password', confirm, setConfirm, 'new-password', 'Type it once more')}
+          <div>
+            <label className="label">Google Authenticator code</label>
+            <input inputMode="numeric" required value={code}
+              onChange={(e) => setCode(e.target.value.replace(/\D/g, '').slice(0, 6))}
+              placeholder="000000" autoComplete="one-time-code"
+              className="input text-center !text-xl tracking-[0.45em] font-extrabold !py-3.5" />
+          </div>
+          {!setup && (
+            <div className="flex items-center justify-between gap-3 rounded-2xl bg-white/70 border border-pine-800/10 px-4 py-3">
+              <div className="text-sm">
+                <div className="font-semibold text-pine-900">Keep me signed in</div>
+                <div className="text-xs text-slate-600">On this device, for 30 days</div>
+              </div>
+              <Switch checked={remember} onChange={setRemember} label="Keep me signed in for 30 days" />
+            </div>
+          )}
+          {error && (
+            <p role="alert" className="text-[13px] font-medium text-rose-800 bg-rose-50 border border-rose-200 rounded-2xl px-4 py-3 flex gap-2">
+              <TriangleAlert className="w-4 h-4 shrink-0 mt-0.5" /> {error}
+            </p>
+          )}
+          <button disabled={busy || (setup && setupLoading)} className="btn-primary w-full !min-h-[52px] !text-[15px] !rounded-2xl">
+            {busy
+              ? <><span className="typing-dot !bg-white" /><span className="typing-dot !bg-white" /><span className="typing-dot !bg-white" /> Checking…</>
+              : setup
+                ? <><KeyRound className="w-5 h-5" /> Set up &amp; open my hall <ArrowRight className="w-4 h-4" /></>
+                : <><Lock className="w-5 h-5" /> Unlock <ArrowRight className="w-4 h-4" /></>}
+          </button>
+          <p className="text-center text-xs text-slate-500 flex items-center justify-center gap-1.5">
+            <ShieldCheck className="w-3.5 h-3.5 text-pine-600" />
+            {setup ? 'Setup happens once. After that, it is unlock-only, everywhere.' : 'Protected by your password and authenticator code.'}
+          </p>
+        </form>
+      </section>
     </div>
   );
 }
@@ -181,7 +470,7 @@ function PageTitle({ title, sub, action }: { title: string; sub?: string; action
 /* ---------------- Overview ---------------- */
 function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   const st = deriveStats(s);
-  const pct = Math.round((st.occupied / st.totalSeats) * 100);
+  const pct = st.totalSeats ? Math.round((st.occupied / st.totalSeats) * 100) : 0;
   const last7 = Array.from({ length: 7 }, (_, i) => {
     const d = addDays(todayStr(), i - 6);
     return {
@@ -190,97 +479,159 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
     };
   });
   const att = st.todayAttendance;
+  const hour = new Date().getHours();
+  const greeting = hour < 12 ? 'Good morning' : hour < 17 ? 'Good afternoon' : 'Good evening';
+  const shiftIcon = { morning: Sunrise, afternoon: Sun, evening: Sunset } as const;
+  const expiryRows = [
+    ...st.overdue.map((e) => ({ ...e, tag: 'OVERDUE' as const })),
+    ...st.expiringSoon.map((e) => ({ ...e, tag: 'SOON' as const })),
+  ].slice(0, 6);
   return (
-    <div className="space-y-4">
-      <div className="hero-grad rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
-        <div className="absolute -right-8 -top-10 w-44 h-44 rounded-full bg-white/10 floaty" />
-        <div className="absolute right-24 bottom-[-70px] w-36 h-36 rounded-full bg-amber-400/20" />
-        <div className="relative flex flex-wrap items-center gap-5 justify-between">
-          <div>
-            <div className="text-[11px] font-bold uppercase tracking-[0.2em] text-emerald-200">
-              {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long' })}
+    <div className="space-y-4 sm:space-y-5">
+      {/* hero band */}
+      <div className="hero-grad rounded-[30px] p-5 sm:p-8 text-white relative overflow-hidden depth rise">
+        <div className="orb w-56 h-56 -right-10 -top-16 bg-gold-400/35 floaty-slow" />
+        <div className="orb w-44 h-44 right-40 -bottom-24 bg-emerald-300/25" />
+        <div className="relative flex flex-wrap items-center gap-6 justify-between">
+          <div className="min-w-[240px] flex-1">
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-300 flex items-center gap-2">
+              <CalendarDays className="w-3.5 h-3.5" />
+              {new Date().toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}
             </div>
-            <h2 className="font-display text-3xl sm:text-4xl font-bold mt-1">
-              {s.userName ? `Namaste, ${s.userName}` : s.settings.hallName}
+            <h2 className="font-display text-[34px] sm:text-[44px] leading-[1.05] font-bold mt-2">
+              {greeting}{s.userName ? `, ${s.userName}` : ''}
             </h2>
-            <p className="text-emerald-100 text-sm mt-1">
-              {st.totalStudents} students · {st.empty} seats empty · collected today {inr(st.todayFees.total)}
+            <p className="text-emerald-50/90 text-sm sm:text-[15px] mt-2">
+              {st.totalStudents} students learning · {st.empty} seats still empty · {inr(st.todayFees.total)} collected today
             </p>
-            <div className="flex gap-2 mt-4">
-              <button className="chip !bg-white !text-emerald-900 font-bold" onClick={() => go('chat')}>
-                <MessageCircle className="w-3.5 h-3.5" /> Chat with deepuu
+            <div className="flex flex-wrap gap-2.5 mt-5">
+              <button className="btn-gold" onClick={() => go('chat')}>
+                <MessageCircle className="w-4 h-4" /> Chat with deepuu
               </button>
-              <button className="chip !bg-white/15 !text-white !border-white/30" onClick={() => go('reports')}>
-                <Share2 className="w-3.5 h-3.5" /> Daily report
+              <button className="btn-ghost !bg-white/10 !text-white !border-white/30 backdrop-blur hover:!bg-white/20" onClick={() => go('reports')}>
+                <Share2 className="w-4 h-4" /> Daily report
+              </button>
+              <button className="btn-ghost !bg-white/10 !text-white !border-white/30 backdrop-blur hover:!bg-white/20" onClick={() => go('seating')}>
+                <Armchair className="w-4 h-4" /> View seating
               </button>
             </div>
           </div>
-          <div className="glass-layer rounded-[24px] p-3 tilt">
-            <Donut pct={pct} label="occupied" />
+          <div className="glass-dark rounded-[26px] p-4 sm:p-5 flex items-center gap-4 tilt">
+            <Donut pct={pct} label="occupied" size={112} dark />
+            <div className="space-y-3 text-sm min-w-[118px]">
+              {[
+                { t: 'AC hall', a: st.acOccupied, b: st.acTotal, icon: Snowflake },
+                { t: 'Non-AC hall', a: st.naOccupied, b: st.naTotal, icon: CloudSun },
+              ].map((r) => (
+                <div key={r.t}>
+                  <div className="flex items-center justify-between gap-3 text-xs font-semibold">
+                    <span className="flex items-center gap-1.5 text-emerald-50"><r.icon className="w-3.5 h-3.5 text-gold-300" />{r.t}</span>
+                    <span>{r.a}/{r.b}</span>
+                  </div>
+                  <div className="h-2 rounded-full bg-white/15 overflow-hidden mt-1.5">
+                    <div className="h-full rounded-full bar-shimmer" style={{ width: `${r.b ? (r.a / r.b) * 100 : 0}%` }} />
+                  </div>
+                </div>
+              ))}
+              <div className="text-xs text-emerald-100/85 pt-0.5">{st.occupied} of {st.totalSeats} seats filled</div>
+            </div>
           </div>
         </div>
       </div>
 
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 scene">
-        <div className="tilt"><Stat label="Active students" value={String(st.totalStudents)} sub={`${st.occupied}/${st.totalSeats} seats · AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal}`} /></div>
-        <div className="tilt"><Stat label="Collected today" value={inr(st.todayFees.total)} sub={`${st.todayFees.count} payments`} accent="#0e7a5f" /></div>
-        <div className="tilt"><Stat label="Fees pending" value={inr(st.pendingFeeAmount)} sub={`${st.pendingFeeCount} students`} accent="#d97706" /></div>
-        <div className="tilt"><Stat label="This month net" value={inr(st.monthNet)} sub={`Collected ${inr(st.monthFees)} · Expenses ${inr(st.monthExpenses)}`} accent={st.monthNet >= 0 ? '#0e7a5f' : '#be123c'} /></div>
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 scene">
+        <Stat label="Active students" value={st.totalStudents} icon={Users} delay={0}
+          grad="linear-gradient(140deg,#14a37c,#0b3d2e)"
+          sub={`${st.occupied}/${st.totalSeats} seats · AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal}`} />
+        <Stat label="Collected today" value={st.todayFees.total} format={inr} icon={IndianRupee} delay={70}
+          grad="linear-gradient(140deg,#fbbf24,#d97706)" sub={`${st.todayFees.count} payment${st.todayFees.count === 1 ? '' : 's'} today`} />
+        <Stat label="Fees pending" value={st.pendingFeeAmount} format={inr} icon={Clock} delay={140}
+          grad="linear-gradient(140deg,#e07856,#9a3412)" sub={`${st.pendingFeeCount} student${st.pendingFeeCount === 1 ? '' : 's'} still to pay`} />
+        <Stat label="This month net" value={st.monthNet} format={inr} icon={TrendingUp} delay={210}
+          grad={st.monthNet >= 0 ? 'linear-gradient(140deg,#0ea5a4,#0e5540)' : 'linear-gradient(140deg,#e11d48,#881337)'}
+          sub={`Collected ${inr(st.monthFees)} · Expenses ${inr(st.monthExpenses)}`} />
       </div>
 
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="card p-5 rise">
-          <h3 className="font-display font-bold">Fee collection — last 7 days</h3>
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '120ms' }}>
+          <CardHead icon={BarChart3} title="Fee collection" sub="Last 7 days"
+            right={<button className="chip" onClick={() => go('fees')}>Fees <ArrowUpRight className="w-3.5 h-3.5" /></button>} />
           <Bars data={last7} />
         </div>
-        <div className="card p-5 rise">
-          <h3 className="font-display font-bold mb-3">Attendance today</h3>
-          {(['morning', 'afternoon', 'evening'] as Shift[]).map((sh) => (
-            <div key={sh} className="mb-3">
-              <div className="flex justify-between text-xs font-semibold capitalize">
-                <span>{sh}</span><span>{att[sh]} present</span>
-              </div>
-              <div className="h-3 rounded-full bg-emerald-50 overflow-hidden mt-1 shadow-inner">
-                <div className="h-full rounded-full transition-all duration-700"
-                  style={{ width: `${Math.min(100, (att[sh] / Math.max(1, st.totalStudents)) * 100)}%`, background: 'linear-gradient(90deg,#d97706,#f59e0b)' }} />
-              </div>
-            </div>
-          ))}
-          <button className="btn-ghost mt-1" onClick={() => go('attendance')}>Mark attendance</button>
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '190ms' }}>
+          <CardHead icon={CalendarCheck} title="Attendance today" sub="Present count by shift"
+            right={<button className="chip" onClick={() => go('attendance')}>Mark <ArrowUpRight className="w-3.5 h-3.5" /></button>} />
+          <div className="space-y-4">
+            {(['morning', 'afternoon', 'evening'] as Shift[]).map((sh) => {
+              const Icon = shiftIcon[sh];
+              return (
+                <div key={sh}>
+                  <div className="flex justify-between text-[13px] font-semibold capitalize text-pine-900">
+                    <span className="flex items-center gap-2"><Icon className="w-4 h-4 text-gold-600" />{sh}</span>
+                    <span>{att[sh]} present</span>
+                  </div>
+                  <div className="h-3 rounded-full bg-pine-50 overflow-hidden mt-1.5 shadow-inner border border-pine-800/5">
+                    <div className="h-full rounded-full bar-shimmer"
+                      style={{ width: `${Math.min(100, (att[sh] / Math.max(1, st.totalStudents)) * 100)}%` }} />
+                  </div>
+                </div>
+              );
+            })}
+          </div>
         </div>
       </div>
 
-      <div className="grid lg:grid-cols-3 gap-4">
-        <div className="card p-5 rise">
-          <h3 className="font-display font-bold mb-2">⚠️ Expiring / overdue</h3>
-          {st.overdue.length + st.expiringSoon.length === 0 && <p className="text-sm text-slate-500">Nobody 🎉</p>}
-          {[...st.overdue.map((e) => ({ ...e, tag: 'OVERDUE' })), ...st.expiringSoon.map((e) => ({ ...e, tag: 'SOON' }))].slice(0, 6).map((e, i) => (
-            <div key={i} className="flex justify-between text-sm py-1.5 border-b border-slate-100 last:border-0">
-              <span>{e.name} <span className="text-slate-400">({e.seatCode})</span></span>
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${e.tag === 'OVERDUE' ? 'bg-rose-100 text-rose-700' : 'bg-amber-100 text-amber-700'}`}>{e.expiryDate}</span>
-            </div>
-          ))}
+      <div className="grid lg:grid-cols-3 gap-4 sm:gap-5">
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '140ms' }}>
+          <CardHead icon={TriangleAlert} title="Expiring / overdue" sub="Fees needing attention" />
+          {expiryRows.length === 0
+            ? <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> Nobody — all memberships are in good shape.</p>
+            : expiryRows.map((e, i) => (
+              <div key={i} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
+                <div className="avatar w-9 h-9 text-sm" style={{ background: avatarGrad(e.name) }}>{e.name.charAt(0).toUpperCase()}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold truncate">{e.name}</div>
+                  <div className="text-xs text-slate-500">{e.seatCode} · until {e.expiryDate}</div>
+                </div>
+                <span className={`pill ${e.tag === 'OVERDUE' ? 'pill-rose' : 'pill-amber'}`}>{e.tag}</span>
+              </div>
+            ))}
         </div>
-        <div className="card p-5 rise">
-          <h3 className="font-display font-bold mb-2">🛠️ Open repairs · {st.openRepairs}</h3>
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '210ms' }}>
+          <CardHead icon={Wrench} title={`Open repairs · ${st.openRepairs}`} sub="Things to fix in the hall"
+            right={<button className="chip" onClick={() => go('repairs')}>View</button>} />
           {s.repairs.filter((r) => r.status === 'OPEN').slice(0, 5).map((r) => (
-            <div key={r.id} className="text-sm py-1.5 border-b border-slate-100 last:border-0">
-              <b>{r.title}</b> <span className="text-slate-400">({r.location})</span>
-              <div className="text-xs text-slate-500 truncate">{r.detail}</div>
+            <div key={r.id} className="flex gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
+              <div className="icon-badge w-9 h-9 !rounded-xl" style={{ background: 'linear-gradient(140deg,#f59e0b,#b45309)' }}>
+                <Wrench className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <div className="text-sm font-semibold truncate">{r.title} <span className="text-slate-500 font-normal">· {r.location}</span></div>
+                <div className="text-xs text-slate-600 truncate">{r.detail}</div>
+              </div>
             </div>
           ))}
-          {st.openRepairs === 0 && <p className="text-sm text-slate-500">All clear ✓</p>}
-          <button className="btn-ghost mt-2" onClick={() => go('repairs')}>View repairs</button>
+          {st.openRepairs === 0 && <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> All clear — nothing needs fixing.</p>}
         </div>
-        <div className="card p-5 rise">
-          <h3 className="font-display font-bold mb-2">Recent activity</h3>
-          {s.activity.slice(0, 6).map((a) => (
-            <div key={a.id} className="text-sm py-1.5 border-b border-slate-100 last:border-0">
-              {a.text}
-              <div className="text-[11px] text-slate-400">{new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</div>
-            </div>
-          ))}
-          {s.activity.length === 0 && <p className="text-sm text-slate-500">No activity yet — tell deepuu something and it will show up here.</p>}
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '280ms' }}>
+          <CardHead icon={History} title="Recent activity" sub="Latest changes in your hall" />
+          {s.activity.length === 0
+            ? <p className="text-sm text-slate-600">No activity yet — tell deepuu something and it will show up here.</p>
+            : (
+              <div className="relative pl-5">
+                <div className="absolute left-[5px] top-2 bottom-2 w-px bg-gradient-to-b from-gold-400 via-pine-200 to-transparent" />
+                {s.activity.slice(0, 6).map((a) => (
+                  <div key={a.id} className="relative pb-3.5 last:pb-0">
+                    <span className="absolute -left-5 top-1.5 w-[11px] h-[11px] rounded-full border-2 border-white shadow"
+                      style={{ background: 'linear-gradient(140deg,#fbbf24,#0e7a5f)' }} />
+                    <div className="text-sm leading-snug">{a.text}</div>
+                    <div className="text-[11px] text-slate-500 mt-0.5">
+                      {new Date(a.at).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+                    </div>
+                  </div>
+                ))}
+              </div>
+            )}
         </div>
       </div>
     </div>
@@ -319,7 +670,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
       if (slot === 1) t.student = rec; else t.student2 = rec;
       logActivity(d, `${cur ? 'Updated' : 'Admission'}: ${rec.name} → ${live.code}${slot === 2 ? ' (shared)' : ''}`);
     });
-    toast(`${live.code} saved ✓`); onClose();
+    toast(`${live.code} saved`); onClose();
   }
   function vacate() {
     update((d) => {
@@ -332,45 +683,104 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
   }
   const upi = cur ? upiLink(s, cur.feeAmount, `Radha Study Hall ${live.code}`) : '';
   return (
-    <Sheet title={`${live.code} · ${live.zone === 'AC' ? 'AC Hall' : 'Non-AC Hall'}`} onClose={onClose}>
-      <div className="flex gap-2 mb-4">
-        <button className={`chip ${slot === 1 ? 'on' : ''}`} onClick={() => setSlot(1)}>
-          Student 1{live.student ? `: ${live.student.name}` : ' (empty)'}
-        </button>
-        <button className={`chip ${slot === 2 ? 'on' : ''}`} onClick={() => setSlot(2)}>
-          Shared{live.student2 ? `: ${live.student2.name}` : ' (empty)'}
-        </button>
-      </div>
-      <div className="space-y-3">
-        <input className="input" placeholder="Student name" value={name} onChange={(e) => setName(e.target.value)} />
+    <Sheet drawer title={`${live.code} · ${live.zone === 'AC' ? 'AC Hall' : 'Non-AC Hall'}`}
+      sub={cur ? `${cur.name} · joined ${cur.joinedDate} · valid until ${cur.expiryDate}` : 'This slot is empty — add a student below.'}
+      onClose={onClose}>
+      <div className="space-y-5">
+        <div>
+          <label className="label">Who sits here</label>
+          <div className="seg w-full">
+            <button className={`flex-1 justify-center ${slot === 1 ? 'on' : ''}`} onClick={() => setSlot(1)}>
+              Student 1{live.student ? `: ${live.student.name}` : ' (empty)'}
+            </button>
+            <button className={`flex-1 justify-center ${slot === 2 ? 'on' : ''}`} onClick={() => setSlot(2)}>
+              Shared{live.student2 ? `: ${live.student2.name}` : ' (empty)'}
+            </button>
+          </div>
+        </div>
+        <div>
+          <label className="label" htmlFor="seat-name">Student name</label>
+          <input id="seat-name" className="input" placeholder="Full name" value={name} onChange={(e) => setName(e.target.value)} />
+        </div>
         <div className="grid grid-cols-2 gap-3">
-          <input className="input" placeholder="Phone" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
-          <input className="input" placeholder="Monthly fee ₹" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, ''))} />
+          <div>
+            <label className="label" htmlFor="seat-phone">Phone</label>
+            <input id="seat-phone" className="input" placeholder="Mobile number" inputMode="tel" value={phone} onChange={(e) => setPhone(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="seat-fee">Monthly fee (₹)</label>
+            <input id="seat-fee" className="input" placeholder="Amount" inputMode="numeric" value={fee} onChange={(e) => setFee(e.target.value.replace(/\D/g, ''))} />
+          </div>
         </div>
-        <div className="flex flex-wrap gap-2">
-          {['full', 'morning', 'afternoon', 'evening'].map((sh) => (
-            <button key={sh} className={`chip capitalize ${shift === sh ? 'on' : ''}`} onClick={() => setShift(sh)}>{sh}</button>
-          ))}
-          <button className={`chip ${paid ? 'on' : ''}`} onClick={() => setPaid(!paid)}>{paid ? '✓ PAID' : 'PENDING'}</button>
+        <div>
+          <label className="label">Shift</label>
+          <div className="seg max-w-full">
+            {['full', 'morning', 'afternoon', 'evening'].map((sh) => (
+              <button key={sh} className={`capitalize ${shift === sh ? 'on' : ''}`} onClick={() => setShift(sh)}>{sh}</button>
+            ))}
+          </div>
         </div>
-        {cur && <p className="text-xs text-slate-500">Joined {cur.joinedDate} · Valid until {cur.expiryDate}</p>}
+        <div className="flex items-center justify-between gap-3 rounded-2xl border border-pine-800/10 bg-white/70 px-4 py-3">
+          <div>
+            <div className="text-sm font-semibold text-pine-900">Fee {paid ? 'paid' : 'pending'}</div>
+            <div className="text-xs text-slate-600">{paid ? 'This month is settled.' : 'Still to be collected.'}</div>
+          </div>
+          <div className="flex items-center gap-2.5">
+            <span className={`pill ${paid ? 'pill-green' : 'pill-amber'}`}>{paid ? 'PAID' : 'PENDING'}</span>
+            <Switch checked={paid} onChange={setPaid} label="Fee paid" />
+          </div>
+        </div>
         {cur && upi && (
-          <div className="flex items-center gap-4 bg-emerald-50 border border-emerald-200 rounded-2xl p-3">
-            <div dangerouslySetInnerHTML={{ __html: qrSvg(upi, 96) }} />
-            <div className="text-xs">
-              <b>UPI fee QR</b><br />{inr(cur.feeAmount)} · {s.settings.upiId}
-              <div className="mt-2 flex gap-2">
-                <a className="chip" href={waLink(cur.phone, feeReminderText(s, live))} target="_blank" rel="noreferrer">WhatsApp reminder</a>
-              </div>
+          <div className="rounded-[22px] border border-pine-600/20 bg-pine-50/80 p-4 flex items-center gap-4">
+            <div className="bg-white rounded-2xl p-2 shadow-soft shrink-0" dangerouslySetInnerHTML={{ __html: qrSvg(upi, 92) }} />
+            <div className="text-[13px] min-w-0">
+              <div className="font-bold text-pine-900 flex items-center gap-1.5"><QrCode className="w-4 h-4 text-pine-600" /> UPI fee QR</div>
+              <div className="text-slate-600 mt-0.5">{inr(cur.feeAmount)} · <span className="break-all">{s.settings.upiId}</span></div>
+              <a className="chip mt-2.5" href={waLink(cur.phone, feeReminderText(s, live))} target="_blank" rel="noreferrer">
+                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp reminder
+              </a>
             </div>
           </div>
         )}
-        <div className="flex gap-2 pt-1">
-          <button className="btn-primary flex-1" onClick={save}>Save</button>
-          {cur && <button className="btn-ghost !text-rose-700" onClick={vacate}>Vacate</button>}
+        <div className="flex gap-2.5 pt-1">
+          <button className="btn-primary flex-1 !min-h-[50px]" onClick={save}>
+            <Check className="w-4 h-4" /> Save seat
+          </button>
+          {cur && (
+            <button className="btn-ghost !text-rose-700 !border-rose-200 hover:!bg-rose-50 !min-h-[50px]" onClick={vacate}>
+              Vacate
+            </button>
+          )}
         </div>
       </div>
     </Sheet>
+  );
+}
+
+function SeatTile({ seat, onEdit }: { seat: Seat; onEdit: (s: Seat) => void }) {
+  const pending = [seat.student, seat.student2].some((y) => y?.feeStatus === 'PENDING');
+  const bg = !seat.student
+    ? 'linear-gradient(150deg,#ffffff,#e9f2ec)'
+    : pending
+      ? 'linear-gradient(150deg,#fbbf24,#d97706)'
+      : 'linear-gradient(150deg,#17b287,#0b4a38)';
+  return (
+    <button onClick={() => onEdit(seat)} aria-label={`${seat.code}${seat.student ? `, ${seat.student.name}` : ', empty'}`}
+      className="seat-3d text-left min-h-[44px] sm:min-h-[58px] p-[3px] sm:p-1.5 overflow-hidden"
+      style={{ background: bg, color: seat.student ? '#fff' : 'var(--pine)' }}>
+      <span className="block text-[8px] min-[420px]:text-[9.5px] sm:text-[10px] font-extrabold tracking-tight leading-none">{seat.code}</span>
+      <span className="hidden min-[420px]:block text-[9px] sm:text-[10.5px] leading-tight truncate font-semibold mt-1">
+        {seat.student ? seat.student.name.split(' ')[0] : 'Empty'}
+      </span>
+      {seat.student2 && (
+        <span className="hidden min-[420px]:block text-[8.5px] sm:text-[9.5px] truncate opacity-90 leading-tight">
+          + {seat.student2.name.split(' ')[0]}
+        </span>
+      )}
+      <span className="min-[420px]:hidden block mt-1.5">
+        <span className={`block w-1.5 h-1.5 rounded-full ${seat.student ? 'bg-white/90' : 'bg-pine-300'}`} />
+      </span>
+    </button>
   );
 }
 
@@ -380,6 +790,7 @@ function Seating({ s }: { s: HallState }) {
   const [q, setQ] = useState('');
   const [flat, setFlat] = useState(false);
   const [edit, setEdit] = useState<Seat | null>(null);
+  const [drag, setDrag] = useState(false);
   const st = deriveStats(s);
   const seats = s.seats.filter((x) =>
     (zone === 'ALL' || x.zone === zone) &&
@@ -402,72 +813,111 @@ function Seating({ s }: { s: HallState }) {
   }
   return (
     <div>
-      <PageTitle title="Seating" sub={`AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal} · Empty ${st.empty}`}
-        action={<button className="btn-ghost" onClick={() => setFlat(!flat)}>{flat ? '3D view' : 'Flat view'}</button>} />
-      <div className="flex gap-2 overflow-x-auto no-scrollbar pb-2">
-        {(['ALL', 'AC', 'NON_AC'] as const).map((z) => (
-          <button key={z} className={`chip ${zone === z ? 'on' : ''}`} onClick={() => setZone(z)}>{z === 'NON_AC' ? 'Non-AC' : z}</button>
-        ))}
-        {(['all', 'empty', 'occupied', 'pending'] as const).map((f) => (
-          <button key={f} className={`chip capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f}</button>
-        ))}
+      <PageTitle eyebrow="The hall, in 3D" title="Seating"
+        sub={`AC ${st.acOccupied}/${st.acTotal} · Non-AC ${st.naOccupied}/${st.naTotal} · ${st.empty} seats empty`}
+        action={(
+          <div className="seg seg-dark" role="group" aria-label="Hall view">
+            <button className={!flat ? 'on' : ''} onClick={() => setFlat(false)}><Box className="w-4 h-4" /> 3D</button>
+            <button className={flat ? 'on' : ''} onClick={() => setFlat(true)}><LayoutGrid className="w-4 h-4" /> Flat</button>
+          </div>
+        )} />
+      <div className="flex flex-col md:flex-row md:items-center gap-3 mb-4">
+        <div className="seg seg-dark shrink-0">
+          {(['ALL', 'AC', 'NON_AC'] as const).map((z) => (
+            <button key={z} className={zone === z ? 'on' : ''} onClick={() => setZone(z)}>
+              {z === 'ALL' ? 'All halls' : z === 'NON_AC' ? 'Non-AC' : 'AC'}
+            </button>
+          ))}
+        </div>
+        <div className="seg seg-dark shrink-0">
+          {(['all', 'empty', 'occupied', 'pending'] as const).map((f) => (
+            <button key={f} className={`capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f}</button>
+          ))}
+        </div>
+        <div className="flex-1 md:max-w-xs md:ml-auto">
+          <SearchBox value={q} onChange={setQ} placeholder="Search seat code or student…" />
+        </div>
       </div>
-      <div className="relative mb-3">
-        <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
-        <input className="input !pl-9" placeholder="Search seat code or student name…" value={q} onChange={(e) => setQ(e.target.value)} />
-      </div>
-      {(['AC', 'NON_AC'] as const).filter((z) => zone === 'ALL' || zone === z).map((z) => {
+      {seats.length === 0 && (
+        <div className="card mb-4">
+          <Empty icon={Armchair} title="No seats match"
+            text="Try a different search or filter — or clear them to see the whole hall again."
+            action={<button className="btn-primary" onClick={() => { setQ(''); setFilter('all'); setZone('ALL'); }}>Show all seats</button>} />
+        </div>
+      )}
+      {(['AC', 'NON_AC'] as const).filter((z) => zone === 'ALL' || zone === z).map((z, zi) => {
         const rows = seats.filter((x) => x.zone === z);
         if (!rows.length) return null;
+        const occ = rows.filter((x) => x.student).length;
+        const chunks: Seat[][] = [];
+        for (let i = 0; i < rows.length; i += 10) chunks.push(rows.slice(i, i + 10));
         return (
-          <div key={z} className="card p-4 mb-4 overflow-hidden">
-            <div className="flex items-center justify-between mb-1">
-              <h3 className="font-display font-bold">{z === 'AC' ? '❄️ AC Hall' : '🌤️ Non-AC Hall'}</h3>
-              <span className="text-xs text-slate-500">{rows.filter((x) => x.student).length}/{rows.length} occupied</span>
+          <div key={z} className="card p-2.5 sm:p-6 mb-4 sm:mb-5 overflow-hidden rise" style={{ animationDelay: `${zi * 90}ms` }}>
+            <div className="flex items-center justify-between gap-3 mb-3 px-1">
+              <div className="flex items-center gap-3">
+                <div className="icon-badge w-10 h-10"
+                  style={{ background: z === 'AC' ? 'linear-gradient(140deg,#38b6c9,#0e5540)' : 'linear-gradient(140deg,#fbbf24,#b45309)' }}>
+                  {z === 'AC' ? <Snowflake className="w-5 h-5" /> : <CloudSun className="w-5 h-5" />}
+                </div>
+                <div>
+                  <h3 className="font-display font-bold text-lg leading-tight text-pine-900">{z === 'AC' ? 'AC Hall' : 'Non-AC Hall'}</h3>
+                  <p className="text-xs text-slate-600">{occ} of {rows.length} seats occupied</p>
+                </div>
+              </div>
+              <span className="pill pill-green">{rows.length ? Math.round((occ / rows.length) * 100) : 0}% full</span>
             </div>
-            <div className="text-center text-[10px] font-bold tracking-[0.3em] text-slate-400 mb-2">— FRONT / BOARD —</div>
-            <div className="scene overflow-x-auto no-scrollbar py-3">
-              <div className={`hall-floor ${flat ? 'flat' : ''} grid gap-2 min-w-[520px]`}
-                style={{ gridTemplateColumns: 'repeat(10, minmax(0,1fr))' }}>
-                {rows.map((seat) => {
-                  const pending = [seat.student, seat.student2].some((y) => y?.feeStatus === 'PENDING');
-                  const bg = !seat.student
-                    ? 'linear-gradient(145deg,#ffffff,#eef6f1)'
-                    : pending
-                      ? 'linear-gradient(145deg,#f59e0b,#d97706)'
-                      : 'linear-gradient(145deg,#14a37c,#0b3d2e)';
-                  return (
-                    <button key={seat.code} onClick={() => setEdit(seat)}
-                      className="seat-3d rounded-2xl p-1.5 text-left min-h-[54px]"
-                      style={{ background: bg, color: seat.student ? '#fff' : 'var(--pine)' }}>
-                      <div className="text-[10px] font-extrabold">{seat.code}</div>
-                      <div className="text-[10px] leading-tight truncate font-semibold">
-                        {seat.student ? seat.student.name : 'Empty'}
-                      </div>
-                      {seat.student2 && <div className="text-[9px] truncate opacity-90">+ {seat.student2.name}</div>}
-                    </button>
-                  );
-                })}
+            <div className="board-bar rounded-xl text-center text-[10px] sm:text-[11px] font-extrabold tracking-[0.34em] py-2 mb-1 mx-1">
+              FRONT · BOARD
+            </div>
+            <div className="hall-stage py-4 sm:py-6">
+              <div className={`hall-floor ${flat ? 'flat' : ''} space-y-[7px] sm:space-y-2`}>
+                {chunks.map((chunk, ri) => (
+                  <div key={ri} className="grid gap-[4px] sm:gap-2"
+                    style={{ gridTemplateColumns: 'repeat(5,minmax(0,1fr)) 8px repeat(5,minmax(0,1fr))' }}>
+                    {chunk.slice(0, 5).map((seat) => <SeatTile key={seat.code} seat={seat} onEdit={setEdit} />)}
+                    {Array.from({ length: Math.max(0, 5 - chunk.length) }).map((_, i) => <span key={`p${i}`} />)}
+                    <span aria-hidden className="rounded-full bg-pine-800/5" />
+                    {chunk.slice(5).map((seat) => <SeatTile key={seat.code} seat={seat} onEdit={setEdit} />)}
+                  </div>
+                ))}
               </div>
             </div>
-            <div className="flex gap-4 text-[11px] text-slate-500 mt-1">
-              <span>⬜ Empty</span><span>🟩 Paid</span><span>🟧 Fee pending</span><span>+ Shared seat</span>
+            <div className="flex flex-wrap gap-x-5 gap-y-1.5 text-[11.5px] font-medium text-slate-600 px-1 pt-1">
+              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] border border-pine-800/20 bg-gradient-to-br from-white to-pine-100 shadow-sm" /> Empty</span>
+              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: 'linear-gradient(150deg,#17b287,#0b4a38)' }} /> Paid</span>
+              <span className="flex items-center gap-1.5"><span className="w-3.5 h-3.5 rounded-[5px] shadow-sm" style={{ background: 'linear-gradient(150deg,#fbbf24,#d97706)' }} /> Fee pending</span>
+              <span>+ Shared seat · tap any seat to edit</span>
             </div>
           </div>
         );
       })}
-      <div className="card p-4 mb-3">
-        <div className="font-display font-bold mb-1">📊 Bulk update with Excel</div>
-        <p className="text-xs text-slate-500 mb-3">Download the template, fill in the names, and upload it back — the whole seating updates at once. Leave a name empty to vacate that seat.</p>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-primary flex items-center gap-1.5" disabled={busy} onClick={() => fileRef.current?.click()}>
-            <Upload className="w-4 h-4" /> {busy ? 'Chaduvuthunna…' : 'Excel upload'}
+      <div className={`dropzone p-5 sm:p-6 mb-3 rise ${drag ? 'drag' : ''}`}
+        onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
+        onDragLeave={() => setDrag(false)}
+        onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onExcelFile(f); }}>
+        <div className="flex flex-col sm:flex-row sm:items-center gap-4">
+          <div className="icon-badge w-12 h-12 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+            <FileSpreadsheet className="w-6 h-6" />
+          </div>
+          <div className="flex-1 min-w-0">
+            <div className="font-display font-bold text-lg text-pine-900">Bulk update with Excel</div>
+            <p className="text-[13px] text-slate-600 leading-relaxed">
+              Download the template, fill in the names, and drop the file here or upload it — the whole seating updates at once.
+              Leave a name empty to vacate that seat. You will see a preview before anything changes.
+            </p>
+          </div>
+        </div>
+        <div className="flex flex-wrap gap-2 mt-4">
+          <button className="btn-primary" disabled={busy} onClick={() => fileRef.current?.click()}>
+            <Upload className="w-4 h-4" /> {busy ? 'Reading file…' : 'Upload Excel'}
           </button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download('radha-seating-template.xlsx', templateXlsxBlob(s))}>
-            <Download className="w-4 h-4" /> Template download
+          <button className="btn-ghost" onClick={() => download('radha-seating-template.xlsx', templateXlsxBlob(s))}>
+            <Download className="w-4 h-4" /> Template
           </button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => exportSeatsXlsx(s)}><Download className="w-4 h-4" /> Excel export</button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}><Download className="w-4 h-4" /> CSV (for Sheets)</button>
+          <button className="btn-ghost" onClick={() => exportSeatsXlsx(s)}><Download className="w-4 h-4" /> Excel export</button>
+          <button className="btn-ghost" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}>
+            <Download className="w-4 h-4" /> CSV for Sheets
+          </button>
           <input ref={fileRef} type="file" accept=".xlsx,.csv,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv" className="hidden" onChange={async (e) => {
             const f = e.target.files?.[0]; e.target.value = '';
             if (f) await onExcelFile(f);
@@ -488,60 +938,74 @@ function ImportPreview({ plan, fileName, onClose }: { plan: ImportPlan; fileName
   const changes = c.assign + c.update + c.replace + c.vacate;
   function confirm() {
     const r = applyImportPlan(plan);
-    toast(`Excel imported ✓ ${r.assign} new, ${r.update} updated, ${r.replace} replaced, ${r.vacate} vacated`);
+    toast(`Excel imported — ${r.assign} new, ${r.update} updated, ${r.replace} replaced, ${r.vacate} vacated`);
     onClose();
   }
-  const chip = (label: string, n: number, cls: string) => (
-    <span className={`text-[11px] font-bold px-2 py-1 rounded-full ${cls}`}>{label}: {n}</span>
-  );
+  const tiles = [
+    { label: 'New assign', n: c.assign, cls: 'pill-green' },
+    { label: 'Update', n: c.update, cls: 'pill-sky' },
+    { label: 'Replace', n: c.replace, cls: 'pill-rose' },
+    { label: 'Vacate', n: c.vacate, cls: 'pill-amber' },
+    { label: 'Unchanged', n: c.unchanged, cls: 'pill-slate' },
+    { label: 'Skipped', n: c.skipped, cls: 'pill-slate' },
+  ];
   return (
-    <Sheet title="Excel import preview" onClose={onClose}>
-      <p className="text-xs text-slate-500 mb-3">{fileName} — {c.detected} rows found. Seating changes only after you confirm.</p>
-      <div className="flex flex-wrap gap-1.5 mb-3">
-        {chip('New assign', c.assign, 'bg-emerald-100 text-emerald-700')}
-        {chip('Update', c.update, 'bg-sky-100 text-sky-700')}
-        {chip('Replace ⚠️', c.replace, 'bg-rose-100 text-rose-700')}
-        {chip('Vacate', c.vacate, 'bg-amber-100 text-amber-700')}
-        {chip('Unchanged', c.unchanged, 'bg-slate-100 text-slate-600')}
-        {chip('Skipped', c.skipped, 'bg-slate-100 text-slate-600')}
+    <Sheet title="Excel import preview" sub={`${fileName} · ${c.detected} rows found. Nothing changes until you confirm.`} onClose={onClose}>
+      <div className="grid grid-cols-3 gap-2 mb-5">
+        {tiles.map((t) => (
+          <div key={t.label} className="rounded-2xl border border-pine-800/10 bg-white/100 p-3 text-center">
+            <div className="font-display font-bold text-[22px] leading-none text-pine-900">{t.n}</div>
+            <span className={`pill ${t.cls} mt-1.5`}>{t.label}</span>
+          </div>
+        ))}
       </div>
       {conflicts.length > 0 && (
-        <div className="mb-3">
-          <div className="text-sm font-bold text-rose-700 mb-1">⚠️ Occupied seat conflicts ({conflicts.length}) — confirm cheste replace avutharu</div>
-          <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
-            {conflicts.slice(0, 20).map((r) => <div key={r.rowNum}>{r.seatCode}: {r.existingName} → {r.student?.name}</div>)}
-            {conflicts.length > 20 && <div>… and {conflicts.length - 20}</div>}
+        <div className="mb-4 rounded-2xl border border-rose-200 bg-rose-50/80 p-4">
+          <div className="text-sm font-bold text-rose-800 mb-1.5 flex items-center gap-2">
+            <TriangleAlert className="w-4 h-4" /> Occupied seat conflicts ({conflicts.length})
+          </div>
+          <p className="text-xs text-rose-700 mb-2">If you confirm, these students will be replaced by the names in the sheet.</p>
+          <div className="text-[13px] text-slate-700 space-y-1 max-h-32 overflow-y-auto">
+            {conflicts.slice(0, 20).map((r) => <div key={r.rowNum}><b>{r.seatCode}</b>: {r.existingName} → {r.student?.name}</div>)}
+            {conflicts.length > 20 && <div>… and {conflicts.length - 20} more</div>}
           </div>
         </div>
       )}
       {vacates.length > 0 && (
-        <div className="mb-3">
-          <div className="text-sm font-bold text-amber-700 mb-1">Vacate avutharu ({vacates.length})</div>
-          <div className="text-xs text-slate-600">{vacates.slice(0, 20).map((r) => `${r.seatCode} (${r.existingName})`).join(', ')}{vacates.length > 20 ? '…' : ''}</div>
+        <div className="mb-4 rounded-2xl border border-amber-200 bg-amber-50/80 p-4">
+          <div className="text-sm font-bold text-amber-800 mb-1">Seats that will be vacated ({vacates.length})</div>
+          <div className="text-[13px] text-slate-700">{vacates.slice(0, 20).map((r) => `${r.seatCode} (${r.existingName})`).join(', ')}{vacates.length > 20 ? '…' : ''}</div>
         </div>
       )}
       {skipped.length > 0 && (
-        <div className="mb-3">
-          <div className="text-sm font-bold mb-1">Skipped rows ({skipped.length})</div>
-          <div className="text-xs text-slate-600 space-y-0.5 max-h-32 overflow-y-auto">
+        <div className="mb-4">
+          <div className="text-sm font-bold text-pine-900 mb-1">Skipped rows ({skipped.length})</div>
+          <div className="text-[13px] text-slate-600 space-y-1 max-h-32 overflow-y-auto">
             {skipped.slice(0, 20).map((r) => <div key={r.rowNum}>Row {r.rowNum} ({r.seatCode}): {r.reason}</div>)}
-            {skipped.length > 20 && <div>… and {skipped.length - 20}</div>}
+            {skipped.length > 20 && <div>… and {skipped.length - 20} more</div>}
           </div>
         </div>
       )}
-      {changes === 0 && <p className="text-sm text-slate-500 mb-3">No changes — the sheet matches the current seating.</p>}
-      <div className="flex gap-2 pt-1">
-        <button className="btn-primary flex-1" disabled={changes === 0} onClick={confirm}>
-          Confirm — apply {changes} changes
+      {changes === 0 && (
+        <p className="text-sm text-slate-600 mb-4 flex items-center gap-2">
+          <CircleCheck className="w-4 h-4 text-pine-600" /> No changes — the sheet already matches the current seating.
+        </p>
+      )}
+      <div className="flex gap-2.5 pt-1">
+        <button className="btn-primary flex-1 !min-h-[50px]" disabled={changes === 0} onClick={confirm}>
+          <Check className="w-4 h-4" /> Confirm — apply {changes} change{changes === 1 ? '' : 's'}
         </button>
-        <button className="btn-ghost" onClick={onClose}>Cancel</button>
+        <button className="btn-ghost !min-h-[50px]" onClick={onClose}>Cancel</button>
       </div>
     </Sheet>
   );
 }
 
 /* ---------------- Students / Fees / Attendance ---------------- */
-function Students({ s }: { s: HallState }) {
+function daysLeft(expiry: string): number {
+  return Math.round((new Date(expiry + 'T00:00:00').getTime() - new Date(todayStr() + 'T00:00:00').getTime()) / 86400000);
+}
+function Students({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   const [q, setQ] = useState('');
   const [filter, setFilter] = useState<'all' | 'PAID' | 'PENDING' | 'expiring'>('all');
   const rows = allStudents(s).filter((r) =>
@@ -550,48 +1014,77 @@ function Students({ s }: { s: HallState }) {
       (filter === 'expiring' && r.student.expiryDate <= addDays(todayStr(), 3))));
   return (
     <div>
-      <PageTitle title="Students" sub={`${rows.length} students`} />
-      <div className="relative mb-3">
-        <Search className="w-4 h-4 absolute left-3 top-3.5 text-slate-400" />
-        <input className="input !pl-9" placeholder="Search name or seat…" value={q} onChange={(e) => setQ(e.target.value)} />
+      <PageTitle eyebrow="Your learners" title="Students" sub={`${rows.length} student${rows.length === 1 ? '' : 's'} shown`} />
+      <div className="flex flex-col md:flex-row md:items-center gap-3 mb-4">
+        <div className="seg seg-dark shrink-0">
+          {([['all', 'All'], ['PAID', 'Paid'], ['PENDING', 'Pending'], ['expiring', 'Expiring soon']] as const).map(([f, label]) => (
+            <button key={f} className={filter === f ? 'on' : ''} onClick={() => setFilter(f)}>{label}</button>
+          ))}
+        </div>
+        <div className="flex-1 md:max-w-xs md:ml-auto">
+          <SearchBox value={q} onChange={setQ} placeholder="Search name or seat…" />
+        </div>
       </div>
-      <div className="flex gap-2 mb-3 overflow-x-auto no-scrollbar">
-        {(['all', 'PAID', 'PENDING', 'expiring'] as const).map((f) => (
-          <button key={f} className={`chip capitalize ${filter === f ? 'on' : ''}`} onClick={() => setFilter(f)}>{f}</button>
-        ))}
-      </div>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 scene">
-        {rows.map((r) => (
-          <div key={r.seatCode + r.slot} className="card p-4 tilt rise">
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-3">
-                <div className="w-11 h-11 rounded-2xl flex items-center justify-center text-white font-display font-bold text-lg depth"
-                  style={{ background: 'linear-gradient(135deg,#14a37c,#0b3d2e)' }}>
-                  {r.student.name.charAt(0).toUpperCase()}
+      {rows.length === 0 ? (
+        <div className="card">
+          <Empty icon={GraduationCap} title="No students here yet"
+            text="Add students from the Seating hall, upload an Excel sheet, or simply tell deepuu who joined."
+            action={<button className="btn-primary" onClick={() => go('seating')}><Armchair className="w-4 h-4" /> Open seating</button>} />
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
+          {rows.map((r, i) => {
+            const left = daysLeft(r.student.expiryDate);
+            const pctLeft = Math.max(0, Math.min(100, (left / 30) * 100));
+            return (
+              <div key={r.seatCode + r.slot} className="card tilt rise p-5 overflow-hidden" style={{ animationDelay: `${Math.min(i, 9) * 55}ms` }}>
+                <div className="flex items-start justify-between gap-2">
+                  <div className="flex items-center gap-3 min-w-0">
+                    <div className="avatar w-12 h-12 text-lg" style={{ background: avatarGrad(r.student.name) }}>
+                      {r.student.name.charAt(0).toUpperCase()}
+                    </div>
+                    <div className="min-w-0">
+                      <div className="font-bold text-pine-950 truncate">{r.student.name}</div>
+                      <div className="text-xs text-slate-600">
+                        {r.seatCode} · {r.zone === 'AC' ? 'AC' : 'Non-AC'}{r.slot === 2 ? ' · shared' : ''} · <span className="capitalize">{r.student.shift || 'full'}</span>
+                      </div>
+                    </div>
+                  </div>
+                  <span className={`pill ${r.student.feeStatus === 'PAID' ? 'pill-green' : 'pill-amber'}`}>{r.student.feeStatus}</span>
                 </div>
-                <div>
-                  <div className="font-bold">{r.student.name}</div>
-                  <div className="text-xs text-slate-500">{r.seatCode} · {r.zone === 'AC' ? 'AC' : 'Non-AC'}{r.slot === 2 ? ' · shared' : ''} · {r.student.shift || 'full'}</div>
+                <div className="mt-4">
+                  <div className="flex justify-between text-[11.5px] font-semibold">
+                    <span className="text-slate-600">Fee {inr(r.student.feeAmount)} · until {r.student.expiryDate}</span>
+                    <span className={left < 0 ? 'text-rose-700' : left <= 3 ? 'text-amber-700' : 'text-pine-700'}>
+                      {left < 0 ? `${-left}d overdue` : left === 0 ? 'Expires today' : `${left}d left`}
+                    </span>
+                  </div>
+                  <div className="h-2 rounded-full bg-pine-50 border border-pine-800/5 overflow-hidden mt-1.5 shadow-inner">
+                    <div className="h-full rounded-full transition-all duration-700"
+                      style={{
+                        width: `${pctLeft}%`,
+                        background: left < 0 ? 'linear-gradient(90deg,#e11d48,#9f1239)'
+                          : left <= 3 ? 'linear-gradient(90deg,#f59e0b,#d97706)'
+                          : 'linear-gradient(90deg,#14a37c,#0e7a5f)',
+                      }} />
+                  </div>
+                </div>
+                <div className="flex items-center gap-2 mt-3.5">
+                  {r.student.phone && (
+                    <span className="text-xs text-slate-600 flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-pine-600" />{r.student.phone}</span>
+                  )}
+                  {r.student.feeStatus === 'PENDING' && (
+                    <a className="chip ml-auto !min-h-[36px]" target="_blank" rel="noreferrer"
+                      href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp reminder
+                    </a>
+                  )}
                 </div>
               </div>
-              <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${r.student.feeStatus === 'PAID' ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                {r.student.feeStatus}
-              </span>
-            </div>
-            <div className="text-xs text-slate-500 mt-3 space-y-0.5">
-              <div>Fee {inr(r.student.feeAmount)} · Valid until {r.student.expiryDate}</div>
-              {r.student.phone && <div>📞 {r.student.phone}</div>}
-            </div>
-            {r.student.feeStatus === 'PENDING' && (
-              <a className="chip mt-3" target="_blank" rel="noreferrer"
-                href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>
-                WhatsApp fee reminder
-              </a>
-            )}
-          </div>
-        ))}
-      </div>
-      {rows.length === 0 && <Empty text="No students yet. Add them in Seating or tell deepuu." />}
+            );
+          })}
+        </div>
+      )}
     </div>
   );
 }
@@ -614,49 +1107,74 @@ function Fees({ s }: { s: HallState }) {
       }
       logActivity(d, `Fee: ${name.trim() || 'Collection'} ${inr(amt)}`);
     });
-    setName(''); setAmount(''); toast('Fee recorded ✓');
+    setName(''); setAmount(''); toast('Fee recorded');
   }
   return (
-    <div className="space-y-4">
-      <PageTitle title="Fees" sub={`Today ${inr(st.todayFees.total)} · This month ${inr(st.monthFees)} · Pending ${inr(st.pendingFeeAmount)}`} />
-      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 scene">
-        <div className="tilt"><Stat label="Today" value={inr(st.todayFees.total)} sub={`${st.todayFees.count} payments`} /></div>
-        <div className="tilt"><Stat label="This month" value={inr(st.monthFees)} /></div>
-        <div className="tilt"><Stat label="Pending" value={inr(st.pendingFeeAmount)} sub={`${st.pendingFeeCount} students`} accent="#d97706" /></div>
-        <div className="tilt"><Stat label="Month net" value={inr(st.monthNet)} sub={`Expenses ${inr(st.monthExpenses)}`} /></div>
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="Collections" title="Fees"
+        sub={`Today ${inr(st.todayFees.total)} · This month ${inr(st.monthFees)} · Pending ${inr(st.pendingFeeAmount)}`} />
+      <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 scene">
+        <Stat label="Today" value={st.todayFees.total} format={inr} icon={IndianRupee}
+          grad="linear-gradient(140deg,#14a37c,#0b3d2e)" sub={`${st.todayFees.count} payments`} />
+        <Stat label="This month" value={st.monthFees} format={inr} icon={CalendarDays} delay={70}
+          grad="linear-gradient(140deg,#fbbf24,#d97706)" sub="Total collected" />
+        <Stat label="Pending" value={st.pendingFeeAmount} format={inr} icon={Clock} delay={140}
+          grad="linear-gradient(140deg,#e07856,#9a3412)" sub={`${st.pendingFeeCount} students to pay`} />
+        <Stat label="Month net" value={st.monthNet} format={inr} icon={TrendingUp} delay={210}
+          grad="linear-gradient(140deg,#0ea5a4,#0e5540)" sub={`Expenses ${inr(st.monthExpenses)}`} />
       </div>
-      <div className="card p-5">
-        <h3 className="font-display font-bold mb-3">Record payment</h3>
-        <div className="flex flex-col sm:flex-row gap-2">
-          <input className="input" placeholder="Student name" value={name} onChange={(e) => setName(e.target.value)} list="student-names" />
-          <datalist id="student-names">{allStudents(s).map((r) => <option key={r.seatCode + r.slot} value={r.student.name} />)}</datalist>
-          <input className="input sm:w-40" placeholder="Amount ₹" inputMode="numeric" value={amount} onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
-          <button className="btn-primary" onClick={record}>Record</button>
+      <div className="card p-5 sm:p-6 rise">
+        <CardHead icon={Receipt} title="Record a payment" sub="Matching a student name marks them PAID and renews 30 days." />
+        <div className="grid sm:grid-cols-[1fr_180px_auto] gap-3 items-end">
+          <div>
+            <label className="label" htmlFor="fee-name">Student name</label>
+            <input id="fee-name" className="input" placeholder="Start typing a name…" value={name}
+              onChange={(e) => setName(e.target.value)} list="student-names" />
+            <datalist id="student-names">{allStudents(s).map((r) => <option key={r.seatCode + r.slot} value={r.student.name} />)}</datalist>
+          </div>
+          <div>
+            <label className="label" htmlFor="fee-amount">Amount (₹)</label>
+            <input id="fee-amount" className="input" placeholder="1500" inputMode="numeric" value={amount}
+              onChange={(e) => setAmount(e.target.value.replace(/\D/g, ''))} />
+          </div>
+          <button className="btn-primary !min-h-[48px]" onClick={record}><Check className="w-4 h-4" /> Record payment</button>
         </div>
       </div>
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="card p-5">
-          <h3 className="font-display font-bold mb-2">Pending fees ({pending.length})</h3>
-          {pending.map((r) => (
-            <div key={r.seatCode + r.slot} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
-              <span>{r.student.name} <span className="text-slate-400">({r.seatCode})</span></span>
-              <span className="flex items-center gap-2">
-                <b>{inr(r.student.feeAmount)}</b>
-                <a className="chip" target="_blank" rel="noreferrer" href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>Remind</a>
-              </span>
-            </div>
-          ))}
-          {pending.length === 0 && <p className="text-sm text-slate-500">Everyone has paid 🎉</p>}
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+        <div className="card p-5 sm:p-6 rise">
+          <CardHead icon={Clock} title={`Pending fees (${pending.length})`} sub="Students still to pay this month" />
+          {pending.length === 0
+            ? <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> Everyone has paid. Lovely.</p>
+            : pending.map((r) => (
+              <div key={r.seatCode + r.slot} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
+                <div className="avatar w-9 h-9 text-sm" style={{ background: avatarGrad(r.student.name) }}>{r.student.name.charAt(0).toUpperCase()}</div>
+                <div className="flex-1 min-w-0">
+                  <div className="text-sm font-semibold truncate">{r.student.name}</div>
+                  <div className="text-xs text-slate-500">{r.seatCode} · until {r.student.expiryDate}</div>
+                </div>
+                <b className="text-pine-900">{inr(r.student.feeAmount)}</b>
+                <a className="chip !min-h-[36px]" target="_blank" rel="noreferrer"
+                  href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>
+                  <MessageCircle className="w-3.5 h-3.5" /> Remind
+                </a>
+              </div>
+            ))}
         </div>
-        <div className="card p-5">
-          <h3 className="font-display font-bold mb-2">Collection history</h3>
-          {[...s.fees].reverse().slice(0, 15).map((f) => (
-            <div key={f.id} className="flex justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
-              <span>{f.studentName} {f.seatCode && <span className="text-slate-400">({f.seatCode})</span>}</span>
-              <span><b>{inr(f.amount)}</b> <span className="text-slate-400 text-xs">{f.date}</span></span>
-            </div>
-          ))}
-          {s.fees.length === 0 && <p className="text-sm text-slate-500">No collections yet.</p>}
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+          <CardHead icon={History} title="Collection history" sub="Most recent payments first" />
+          {s.fees.length === 0
+            ? <p className="text-sm text-slate-600">No collections yet. Record the first payment above.</p>
+            : [...s.fees].reverse().slice(0, 15).map((f) => (
+              <div key={f.id} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0 text-sm">
+                <div className="icon-badge w-8 h-8 !rounded-[10px]" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+                  <IndianRupee className="w-4 h-4" />
+                </div>
+                <span className="flex-1 min-w-0 truncate font-medium">{f.studentName}
+                  {f.seatCode && <span className="text-slate-500"> · {f.seatCode}</span>}</span>
+                <span className="text-right"><b className="text-pine-900">{inr(f.amount)}</b>
+                  <span className="block text-[11px] text-slate-500">{f.date}</span></span>
+              </div>
+            ))}
         </div>
       </div>
     </div>
@@ -666,6 +1184,7 @@ function Fees({ s }: { s: HallState }) {
 function Attendance({ s }: { s: HallState }) {
   const [date, setDate] = useState(todayStr());
   const row = s.attendance.find((a) => a.date === date) || { date, morning: 0, afternoon: 0, evening: 0 };
+  const st = deriveStats(s);
   const set = (shift: Shift, v: number) => update((d) => {
     let r = d.attendance.find((a) => a.date === date);
     if (!r) { r = { date, morning: 0, afternoon: 0, evening: 0 }; d.attendance.push(r); }
@@ -676,38 +1195,72 @@ function Attendance({ s }: { s: HallState }) {
     const r = s.attendance.find((a) => a.date === d);
     return { label: new Date(d + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'narrow' }), value: r ? r.morning + r.afternoon + r.evening : 0 };
   });
+  const meta = {
+    morning: { icon: Sunrise, grad: 'linear-gradient(140deg,#fbbf24,#d97706)', hint: 'Early risers' },
+    afternoon: { icon: Sun, grad: 'linear-gradient(140deg,#f59e0b,#b45309)', hint: 'Midday focus' },
+    evening: { icon: Moon, grad: 'linear-gradient(140deg,#2c5f4d,#06231a)', hint: 'Night owls' },
+  } as const;
   return (
-    <div className="space-y-4">
-      <PageTitle title="Attendance" sub="Shift wise present count"
-        action={<input type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />} />
-      <div className="grid sm:grid-cols-3 gap-3 scene">
-        {(['morning', 'afternoon', 'evening'] as Shift[]).map((sh) => (
-          <div key={sh} className="card p-5 tilt text-center">
-            <div className="text-2xl">{sh === 'morning' ? '🌅' : sh === 'afternoon' ? '☀️' : '🌙'}</div>
-            <div className="font-display font-bold capitalize mt-1">{sh}</div>
-            <div className="flex items-center justify-center gap-3 mt-3">
-              <button className="btn-ghost !rounded-full !px-3" onClick={() => set(sh, row[sh] - 1)}>−</button>
-              <input className="input !w-20 text-center font-display font-bold text-xl" inputMode="numeric"
-                value={row[sh]} onChange={(e) => set(sh, Number(e.target.value.replace(/\D/g, '')) || 0)} />
-              <button className="btn-ghost !rounded-full !px-3" onClick={() => set(sh, row[sh] + 1)}>+</button>
-            </div>
-            <div className="text-xs text-slate-500 mt-2">present</div>
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="Who showed up" title="Attendance" sub="Present count for each shift"
+        action={(
+          <div>
+            <label className="label" htmlFor="att-date">Date</label>
+            <input id="att-date" type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
-        ))}
+        )} />
+      <div className="grid sm:grid-cols-3 gap-3.5 sm:gap-4 scene">
+        {(['morning', 'afternoon', 'evening'] as Shift[]).map((sh, i) => {
+          const M = meta[sh];
+          const pctOf = Math.min(100, (row[sh] / Math.max(1, st.totalStudents)) * 100);
+          return (
+            <div key={sh} className="card tilt rise p-5 sm:p-6 text-center overflow-hidden" style={{ animationDelay: `${i * 80}ms` }}>
+              <div className="icon-badge w-14 h-14 !rounded-[20px] mx-auto floaty" style={{ background: M.grad, animationDelay: `${i * 0.7}s` }}>
+                <M.icon className="w-7 h-7" />
+              </div>
+              <div className="font-display font-bold text-xl capitalize text-pine-900 mt-3">{sh}</div>
+              <div className="text-xs text-slate-500">{M.hint}</div>
+              <div className="flex items-center justify-center gap-3 mt-4">
+                <button aria-label={`One less in ${sh}`} onClick={() => set(sh, row[sh] - 1)}
+                  className="btn-ghost !p-0 w-12 h-12 !min-h-[48px] !rounded-full"><Minus className="w-5 h-5" /></button>
+                <input aria-label={`${sh} present count`}
+                  className="input !w-[86px] !min-h-[56px] text-center font-display font-bold !text-[26px] !rounded-2xl" inputMode="numeric"
+                  value={row[sh]} onChange={(e) => set(sh, Number(e.target.value.replace(/\D/g, '')) || 0)} />
+                <button aria-label={`One more in ${sh}`} onClick={() => set(sh, row[sh] + 1)}
+                  className="btn-primary !p-0 w-12 h-12 !min-h-[48px] !rounded-full"><Plus className="w-5 h-5" /></button>
+              </div>
+              <div className="text-xs font-semibold text-slate-600 mt-3">present{st.totalStudents ? ` of ${st.totalStudents} students` : ''}</div>
+              <div className="h-2.5 rounded-full bg-pine-50 border border-pine-800/5 overflow-hidden mt-2 shadow-inner">
+                <div className="h-full rounded-full bar-shimmer" style={{ width: `${pctOf}%` }} />
+              </div>
+            </div>
+          );
+        })}
       </div>
-      <div className="card p-5">
-        <h3 className="font-display font-bold">Last 7 days (total present)</h3>
-        <Bars data={last7} />
+      <div className="card p-5 sm:p-6 rise">
+        <CardHead icon={BarChart3} title="Last 7 days" sub="Total present across all shifts" />
+        <Bars data={last7} money={false} />
       </div>
     </div>
   );
 }
 
 /* ---------------- deepuu chat ---------------- */
+function DeepuuAvatar({ size = 40 }: { size?: number }) {
+  return (
+    <div className="icon-badge shrink-0" style={{
+      width: size, height: size, borderRadius: size * 0.36,
+      background: 'linear-gradient(145deg,#fbbf24,#e07856 55%,#0e7a5f 135%)',
+    }}>
+      <Flower2 style={{ width: size * 0.56, height: size * 0.56 }} />
+    </div>
+  );
+}
 function Chat({ s }: { s: HallState }) {
   const [input, setInput] = useState('');
   const [busy, setBusy] = useState(false);
   const endRef = useRef<HTMLDivElement>(null);
+  const st = deriveStats(s);
   useEffect(() => { endRef.current?.scrollIntoView({ behavior: 'smooth' }); }, [s.chat.length, busy]);
   async function send(text?: string) {
     const msg = (text ?? input).trim();
@@ -722,54 +1275,79 @@ function Chat({ s }: { s: HallState }) {
   const chips = ['How many students are there?', 'How many Non-AC seats?', 'How much fee was collected today?',
     'Who has pending fees?', 'Send the report', 'Draft a notice for tomorrow morning shift about maintaining silence'];
   return (
-    <div className="flex flex-col" style={{ height: 'calc(100dvh - 190px)', minHeight: 420 }}>
-      <div className="hero-grad rounded-[24px] px-5 py-4 text-white flex items-center gap-3 depth mb-3">
-        <div className="w-12 h-12 rounded-2xl bg-white/20 backdrop-blur flex items-center justify-center text-2xl floaty">🌸</div>
-        <div>
-          <div className="font-display font-bold text-lg leading-none">deepuu</div>
-          <div className="text-xs text-emerald-100">your study hall assistant · online</div>
+    <div className="flex flex-col h-[calc(100dvh-215px)] lg:h-[calc(100dvh-72px)] min-h-[440px]">
+      <div className="hero-grad rounded-[26px] px-5 py-4 text-white flex items-center gap-3.5 depth mb-3 relative overflow-hidden shrink-0">
+        <div className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
+        <div className="relative floaty"><DeepuuAvatar size={50} /></div>
+        <div className="relative flex-1 min-w-0">
+          <div className="font-display font-bold text-[22px] leading-none">deepuu</div>
+          <div className="text-xs text-emerald-100 flex items-center gap-1.5 mt-1">
+            <span className="w-2 h-2 rounded-full bg-emerald-300 online-dot" />
+            Your study hall assistant · online
+          </div>
         </div>
+        <span className="relative hidden sm:inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
+          <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
+        </span>
       </div>
-      <div className="flex-1 overflow-y-auto space-y-3 pr-1 pb-2">
+      <div className="flex-1 overflow-y-auto space-y-3.5 pr-1 pb-2 min-h-0">
         {s.chat.length === 0 && (
-          <div className="card p-5 text-sm rise">
-            Hey{s.userName ? ` ${s.userName}` : ''} 👋 I'm deepuu. Ask me about students, fees or attendance —
-            or tell me an admission, fee, repair, waitlist or expense and I'll record it. I can draft notices too.
+          <div className="card p-5 sm:p-6 rise max-w-xl">
+            <div className="flex items-center gap-3 mb-2">
+              <DeepuuAvatar size={38} />
+              <div className="font-display font-bold text-lg text-pine-900">
+                Hey{s.userName ? ` ${s.userName}` : ''}, I am deepuu
+              </div>
+            </div>
+            <p className="text-sm text-slate-700 leading-relaxed">
+              Ask me about students, fees or attendance — or tell me an admission, fee, repair, waitlist
+              or expense and I will record it for you. I can draft notices too.
+            </p>
           </div>
         )}
         {s.chat.map((m) => (
-          <div key={m.id} className={`flex ${m.role === 'user' ? 'justify-end' : 'justify-start'} rise`}>
-            {m.role === 'bot' && <div className="w-8 h-8 rounded-xl bg-emerald-100 flex items-center justify-center mr-2 shrink-0 depth">🌸</div>}
-            <div className={`max-w-[85%] sm:max-w-[70%] px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
+          <div key={m.id} className={`flex items-end gap-2 ${m.role === 'user' ? 'justify-end' : 'justify-start'} rise`}>
+            {m.role === 'bot' && <DeepuuAvatar size={32} />}
+            <div className={`max-w-[86%] sm:max-w-[68%] px-4 py-3 text-sm whitespace-pre-wrap leading-relaxed ${
               m.role === 'user'
-                ? 'text-white rounded-[20px] rounded-br-md depth'
-                : 'glass-layer rounded-[20px] rounded-bl-md'}`}
-              style={m.role === 'user' ? { background: 'linear-gradient(135deg,#0e7a5f,#0b3d2e)' } : undefined}>
+                ? 'text-white rounded-[22px] rounded-br-md depth'
+                : 'glass-layer rounded-[22px] rounded-bl-md text-slate-800'}`}
+              style={m.role === 'user' ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
               {m.text}
+              <div className={`text-[10px] mt-1.5 ${m.role === 'user' ? 'text-emerald-100/75 text-right' : 'text-slate-400'}`}>
+                {new Date(m.at).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}
+              </div>
               {m.role === 'bot' && m.text.length > 180 && (
-                <button className="chip mt-2 !text-[11px]" onClick={() => copyText(m.text)}><Copy className="w-3 h-3" /> Copy</button>
+                <button className="chip mt-2 !min-h-[34px] !text-[11px]" onClick={() => copyText(m.text)}>
+                  <Copy className="w-3 h-3" /> Copy
+                </button>
               )}
             </div>
           </div>
         ))}
         {busy && (
-          <div className="flex items-center gap-2 text-sm text-slate-500">
-            <div className="w-8 h-8 rounded-xl bg-emerald-100 flex items-center justify-center">🌸</div>
-            <span className="glass-layer rounded-full px-4 py-2 flex gap-1">
-              <span className="typing-dot">●</span><span className="typing-dot">●</span><span className="typing-dot">●</span>
+          <div className="flex items-end gap-2 rise">
+            <DeepuuAvatar size={32} />
+            <span className="glass-layer rounded-[22px] rounded-bl-md px-4 py-3.5 flex items-center gap-1.5" aria-label="deepuu is typing">
+              <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </span>
           </div>
         )}
         <div ref={endRef} />
       </div>
-      <div className="flex gap-2 overflow-x-auto no-scrollbar py-2">
-        {chips.map((c) => <button key={c} className="chip" onClick={() => send(c)}>{c}</button>)}
+      <div className="flex gap-2 overflow-x-auto no-scrollbar py-2.5 shrink-0 -mx-1 px-1">
+        {chips.map((c) => (
+          <button key={c} className="chip !min-h-[40px] shadow-soft" onClick={() => send(c)}>
+            <Sparkles className="w-3.5 h-3.5 text-gold-600 shrink-0" /> {c}
+          </button>
+        ))}
       </div>
-      <form className="flex gap-2" onSubmit={(e) => { e.preventDefault(); send(); }}>
-        <input className="input !rounded-full !py-3" placeholder="Message deepuu…" value={input}
-          onChange={(e) => setInput(e.target.value)} />
-        <button className="btn-primary !rounded-full !px-4 flex items-center" disabled={busy} aria-label="Send">
-          <Send className="w-4 h-4" />
+      <form className="flex gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); send(); }}>
+        <input className="input !rounded-full !min-h-[54px] !px-5 shadow-soft" placeholder="Message deepuu…"
+          value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu" />
+        <button className="btn-primary !rounded-full !p-0 w-[54px] h-[54px] !min-h-[54px] shrink-0 shadow-orb"
+          disabled={busy} aria-label="Send message">
+          <Send className="w-5 h-5" />
         </button>
       </form>
     </div>
@@ -800,59 +1378,98 @@ function Reports({ s }: { s: HallState }) {
   const due = reportDue(s);
   const saved = s.reports.find((r) => r.date === date);
   return (
-    <div className="space-y-4">
-      <PageTitle title="Reports" sub={`Daily report is ready at ${s.settings.reportTime}`}
-        action={<input type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />} />
-      {due && date === todayStr() && (
-        <div className="rounded-[24px] p-5 text-white hero-grad depth rise">
-          <div className="font-display font-bold text-lg">🕘 It's time for today's report!</div>
-          <p className="text-sm text-emerald-100">The report is ready. Send it on WhatsApp or copy it — it will be marked as sent.</p>
-        </div>
-      )}
-      <div className="card p-5 rise">
-        <pre className="whitespace-pre-wrap text-sm leading-relaxed font-sans">{report}</pre>
-        <div className="flex flex-wrap gap-2 mt-4">
-          <a className="btn-primary inline-flex items-center gap-2" target="_blank" rel="noreferrer"
-            href={waLink(undefined, report)} onClick={() => { markReportSent(report); toast('Report marked as sent ✓'); }}>
-            <Share2 className="w-4 h-4" /> Send on WhatsApp
-          </a>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => { copyText(report); markReportSent(report); }}>
-            <Copy className="w-4 h-4" /> Copy
-          </button>
-          <button className="btn-ghost flex items-center gap-1.5"
-            onClick={() => download(`radha-report-${date}.txt`, report)}>
-            <Download className="w-4 h-4" /> Download
-          </button>
-          {saved?.sentAt && <span className="chip !bg-emerald-100 !text-emerald-800">✓ Sent {new Date(saved.sentAt).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}</span>}
-        </div>
-      </div>
-      <div className="card p-5">
-        <h3 className="font-display font-bold mb-2">Report history</h3>
-        {s.reports.map((r) => (
-          <div key={r.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
-            <span>{r.date}</span>
-            <span className="flex items-center gap-2">
-              <span className={`text-[10px] font-bold px-2 py-0.5 rounded-full ${r.sentAt ? 'bg-emerald-100 text-emerald-700' : 'bg-amber-100 text-amber-700'}`}>
-                {r.sentAt ? 'SENT' : 'NOT SENT'}
-              </span>
-              <button className="chip" onClick={() => copyText(r.body)}>Copy</button>
-            </span>
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="End of day" title="Reports" sub={`Your daily report is ready at ${s.settings.reportTime}`}
+        action={(
+          <div>
+            <label className="label" htmlFor="report-date">Date</label>
+            <input id="report-date" type="date" className="input !w-auto" value={date} onChange={(e) => setDate(e.target.value)} />
           </div>
-        ))}
-        {s.reports.length === 0 && <p className="text-sm text-slate-500">No reports yet. The first report will be ready at {s.settings.reportTime}.</p>}
-      </div>
-      <div className="card p-5">
-        <h3 className="font-display font-bold mb-2">📢 Saved notices</h3>
-        {s.notices.map((n) => (
-          <div key={n.id} className="py-2 border-b border-slate-100 last:border-0 text-sm">
-            <div className="flex justify-between"><b>{n.topic}</b><span className="text-xs text-slate-400">{n.date}{n.shift ? ` · ${n.shift}` : ''}</span></div>
-            <div className="flex gap-2 mt-1">
-              <button className="chip" onClick={() => copyText(n.body)}>Copy</button>
-              <a className="chip" target="_blank" rel="noreferrer" href={waLink(undefined, n.body)}>WhatsApp</a>
+        )} />
+      {due && date === todayStr() && (
+        <div className="rounded-[26px] p-5 sm:p-6 text-white hero-grad depth rise relative overflow-hidden">
+          <div className="orb w-44 h-44 -right-10 -top-20 bg-gold-400/40 floaty-slow" />
+          <div className="relative flex items-center gap-4">
+            <div className="icon-badge w-12 h-12 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
+              <AlarmClock className="w-6 h-6" />
+            </div>
+            <div>
+              <div className="font-display font-bold text-xl">It is time for today's report</div>
+              <p className="text-sm text-emerald-50/90">The report below is ready. Send it on WhatsApp or copy it — it will be marked as sent.</p>
             </div>
           </div>
-        ))}
-        {s.notices.length === 0 && <p className="text-sm text-slate-500">No notices yet — ask deepuu to draft a notice.</p>}
+        </div>
+      )}
+      <div className="card rise overflow-hidden">
+        <div className="gold-line" />
+        <div className="p-5 sm:p-7">
+          <div className="flex items-center justify-between gap-3 mb-4">
+            <div className="flex items-center gap-3">
+              <LogoMark size={40} />
+              <div>
+                <div className="font-display font-bold text-lg leading-tight text-pine-900">Daily report</div>
+                <div className="text-xs text-slate-600">{new Date(date + 'T00:00:00').toLocaleDateString('en-GB', { weekday: 'long', day: 'numeric', month: 'long', year: 'numeric' })}</div>
+              </div>
+            </div>
+            {saved?.sentAt && (
+              <span className="pill pill-green"><Check className="w-3 h-3" /> Sent {new Date(saved.sentAt).toLocaleTimeString('en-GB', { hour: 'numeric', minute: '2-digit' })}</span>
+            )}
+          </div>
+          <pre className="whitespace-pre-wrap text-sm leading-[1.75] font-sans text-slate-800 rounded-2xl bg-cream/80 border border-pine-800/10 p-4 sm:p-5">{report}</pre>
+          <div className="flex flex-wrap gap-2.5 mt-5">
+            <a className="btn-wa !min-h-[50px] !px-5" target="_blank" rel="noreferrer"
+              href={waLink(undefined, report)} onClick={() => { markReportSent(report); toast('Report marked as sent'); }}>
+              <MessageCircle className="w-[18px] h-[18px]" /> Send on WhatsApp
+            </a>
+            <button className="btn-ghost !min-h-[50px]" onClick={() => { copyText(report); markReportSent(report); }}>
+              <Copy className="w-4 h-4" /> Copy
+            </button>
+            <button className="btn-ghost !min-h-[50px]" onClick={() => download(`radha-report-${date}.txt`, report)}>
+              <Download className="w-4 h-4" /> Download
+            </button>
+          </div>
+        </div>
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5">
+        <div className="card p-5 sm:p-6 rise">
+          <CardHead icon={History} title="Report history" sub="Every day, on record" />
+          {s.reports.length === 0
+            ? <p className="text-sm text-slate-600">No reports yet. The first report will be ready at {s.settings.reportTime}.</p>
+            : (
+              <div className="relative pl-5">
+                <div className="absolute left-[5px] top-2 bottom-2 w-px bg-gradient-to-b from-gold-400 via-pine-200 to-transparent" />
+                {s.reports.map((r) => (
+                  <div key={r.id} className="relative flex items-center gap-3 py-2.5">
+                    <span className="absolute -left-5 top-1/2 -translate-y-1/2 w-[11px] h-[11px] rounded-full border-2 border-white shadow"
+                      style={{ background: r.sentAt ? 'linear-gradient(140deg,#14a37c,#0b3d2e)' : 'linear-gradient(140deg,#fbbf24,#d97706)' }} />
+                    <span className="flex-1 text-sm font-semibold">{r.date}</span>
+                    <span className={`pill ${r.sentAt ? 'pill-green' : 'pill-amber'}`}>{r.sentAt ? 'SENT' : 'NOT SENT'}</span>
+                    <button className="chip !min-h-[36px]" onClick={() => copyText(r.body)}><Copy className="w-3.5 h-3.5" /> Copy</button>
+                  </div>
+                ))}
+              </div>
+            )}
+        </div>
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+          <CardHead icon={Megaphone} title="Saved notices" sub="Drafted with deepuu, ready to share" />
+          {s.notices.length === 0
+            ? <p className="text-sm text-slate-600">No notices yet — ask deepuu to draft a notice for your students.</p>
+            : s.notices.map((n) => (
+              <div key={n.id} className="py-3 border-b border-pine-800/5 last:border-0">
+                <div className="flex justify-between gap-3">
+                  <b className="text-sm text-pine-950">{n.topic}</b>
+                  <span className="text-xs text-slate-500 shrink-0">{n.date}{n.shift ? ` · ${n.shift}` : ''}</span>
+                </div>
+                <p className="text-[13px] text-slate-600 leading-relaxed mt-1 line-clamp-2">{n.body}</p>
+                <div className="flex gap-2 mt-2.5">
+                  <button className="chip !min-h-[36px]" onClick={() => copyText(n.body)}><Copy className="w-3.5 h-3.5" /> Copy</button>
+                  <a className="chip !min-h-[36px]" target="_blank" rel="noreferrer" href={waLink(undefined, n.body)}>
+                    <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                  </a>
+                </div>
+              </div>
+            ))}
+        </div>
       </div>
     </div>
   );
@@ -863,56 +1480,82 @@ function Repairs({ s }: { s: HallState }) {
   const [title, setTitle] = useState('');
   const [detail, setDetail] = useState('');
   const [location, setLocation] = useState('Study Hall');
+  const open = s.repairs.filter((r) => r.status === 'OPEN').length;
   function add() {
     if (!title.trim() && !detail.trim()) { toast('Enter the repair detail'); return; }
     update((d) => {
       d.repairs.unshift({ id: uid('repair'), title: title.trim() || 'Repair', detail: detail.trim(), location, status: 'OPEN', createdAt: new Date().toISOString() });
       logActivity(d, `Repair logged: ${title.trim() || detail.trim()}`);
     });
-    setTitle(''); setDetail(''); toast('Repair logged ✓');
+    setTitle(''); setDetail(''); toast('Repair logged');
   }
   return (
-    <div className="space-y-4">
-      <PageTitle title="Repairs" sub={`${s.repairs.filter((r) => r.status === 'OPEN').length} open`} />
-      <div className="card p-5 space-y-2">
-        <div className="grid sm:grid-cols-3 gap-2">
-          <input className="input" placeholder="Item (AC, Lights, Fan…)" value={title} onChange={(e) => setTitle(e.target.value)} />
-          <input className="input" placeholder="Location / seat" value={location} onChange={(e) => setLocation(e.target.value)} />
-          <input className="input" placeholder="Problem detail" value={detail} onChange={(e) => setDetail(e.target.value)} />
-        </div>
-        <button className="btn-primary flex items-center gap-1.5" onClick={add}><Plus className="w-4 h-4" /> Log repair</button>
-      </div>
-      <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3 scene">
-        {s.repairs.map((r) => (
-          <div key={r.id} className={`card p-4 tilt rise ${r.status === 'RESOLVED' ? 'opacity-60' : ''}`}>
-            <div className="flex items-start justify-between">
-              <div className="flex items-center gap-2">
-                <span className="w-10 h-10 rounded-2xl bg-amber-100 flex items-center justify-center depth">🛠️</span>
-                <div>
-                  <div className="font-bold">{r.title}</div>
-                  <div className="text-xs text-slate-500">{r.location}</div>
-                </div>
-              </div>
-              <span className={`text-[10px] font-bold px-2 py-1 rounded-full ${r.status === 'OPEN' ? 'bg-rose-100 text-rose-700' : 'bg-emerald-100 text-emerald-700'}`}>{r.status}</span>
-            </div>
-            <p className="text-sm mt-2">{r.detail}</p>
-            <p className="text-[11px] text-slate-400 mt-1">{new Date(r.createdAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}</p>
-            <div className="flex gap-2 mt-3">
-              {r.status === 'OPEN' && (
-                <button className="chip" onClick={() => update((d) => {
-                  const t = d.repairs.find((x) => x.id === r.id)!;
-                  t.status = 'RESOLVED'; t.resolvedAt = new Date().toISOString();
-                  logActivity(d, `Repair resolved: ${r.title}`);
-                })}><Check className="w-3 h-3" /> Resolve</button>
-              )}
-              <button className="chip !text-rose-700" onClick={() => update((d) => { d.repairs = d.repairs.filter((x) => x.id !== r.id); })}>
-                <Trash2 className="w-3 h-3" /> Delete
-              </button>
-            </div>
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="Keep the hall perfect" title="Repairs"
+        sub={open ? `${open} open repair${open === 1 ? '' : 's'} to take care of` : 'Everything is working beautifully'} />
+      <div className="card p-5 sm:p-6 rise">
+        <CardHead icon={Wrench} title="Log a repair" sub="Or just tell deepuu, for example: “AC repair needed”." />
+        <div className="grid sm:grid-cols-3 gap-3 items-end">
+          <div>
+            <label className="label" htmlFor="rep-item">Item</label>
+            <input id="rep-item" className="input" placeholder="AC, lights, fan…" value={title} onChange={(e) => setTitle(e.target.value)} />
           </div>
-        ))}
+          <div>
+            <label className="label" htmlFor="rep-loc">Location / seat</label>
+            <input id="rep-loc" className="input" placeholder="Where is it?" value={location} onChange={(e) => setLocation(e.target.value)} />
+          </div>
+          <div>
+            <label className="label" htmlFor="rep-detail">Problem detail</label>
+            <input id="rep-detail" className="input" placeholder="What is wrong?" value={detail} onChange={(e) => setDetail(e.target.value)} />
+          </div>
+        </div>
+        <button className="btn-primary mt-4" onClick={add}><Plus className="w-4 h-4" /> Log repair</button>
       </div>
-      {s.repairs.length === 0 && <Empty text="No repairs yet — tell deepuu, e.g. 'AC repair needed'." />}
+      {s.repairs.length === 0 ? (
+        <div className="card">
+          <Empty icon={Wrench} title="No repairs yet"
+            text="When something needs fixing, log it here or tell deepuu — it will stay on this list until you resolve it." />
+        </div>
+      ) : (
+        <div className="grid sm:grid-cols-2 lg:grid-cols-3 gap-3.5 scene">
+          {s.repairs.map((r, i) => (
+            <div key={r.id} className={`card tilt rise p-5 overflow-hidden ${r.status === 'RESOLVED' ? 'opacity-65' : ''}`}
+              style={{ animationDelay: `${Math.min(i, 9) * 55}ms` }}>
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="icon-badge w-11 h-11"
+                    style={{ background: r.status === 'OPEN' ? 'linear-gradient(140deg,#f59e0b,#b45309)' : 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+                    <Wrench className="w-5 h-5" />
+                  </div>
+                  <div className="min-w-0">
+                    <div className="font-bold text-pine-950 truncate">{r.title}</div>
+                    <div className="text-xs text-slate-600">{r.location}</div>
+                  </div>
+                </div>
+                <span className={`pill ${r.status === 'OPEN' ? 'pill-rose' : 'pill-green'}`}>{r.status}</span>
+              </div>
+              {r.detail && <p className="text-sm text-slate-700 leading-relaxed mt-3">{r.detail}</p>}
+              <p className="text-[11px] text-slate-500 mt-2 flex items-center gap-1.5">
+                <Clock className="w-3 h-3" />
+                {new Date(r.createdAt).toLocaleString('en-GB', { day: 'numeric', month: 'short', hour: 'numeric', minute: '2-digit' })}
+              </p>
+              <div className="flex gap-2 mt-4">
+                {r.status === 'OPEN' && (
+                  <button className="btn-primary !min-h-[40px] !py-2 flex-1" onClick={() => update((d) => {
+                    const t = d.repairs.find((x) => x.id === r.id)!;
+                    t.status = 'RESOLVED'; t.resolvedAt = new Date().toISOString();
+                    logActivity(d, `Repair resolved: ${r.title}`);
+                  })}><Check className="w-4 h-4" /> Resolve</button>
+                )}
+                <button className="btn-ghost !min-h-[40px] !py-2 !text-rose-700 !border-rose-200 hover:!bg-rose-50"
+                  onClick={() => update((d) => { d.repairs = d.repairs.filter((x) => x.id !== r.id); })}>
+                  <Trash2 className="w-4 h-4" /> Delete
+                </button>
+              </div>
+            </div>
+          ))}
+        </div>
+      )}
     </div>
   );
 }
@@ -929,71 +1572,134 @@ function Ops({ s }: { s: HallState }) {
     label: c.split(' ')[0],
     value: s.expenses.filter((e) => e.category === c && e.date.startsWith(todayStr().slice(0, 7))).reduce((a, e) => a + e.amount, 0),
   })).filter((x) => x.value > 0);
+  const net = useCountUp(st.monthNet, 900);
   return (
-    <div className="space-y-4">
-      <PageTitle title="Waitlist & Expenses" sub={`Waitlist ${st.waitlistCount} · This month net ${inr(st.monthNet)}`} />
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="card p-5">
-          <h3 className="font-display font-bold mb-3">📋 Waitlist</h3>
-          <div className="flex flex-col gap-2 mb-3">
-            <div className="flex gap-2">
-              <input className="input" placeholder="Name" value={wlName} onChange={(e) => setWlName(e.target.value)} />
-              <input className="input" placeholder="Phone" value={wlPhone} onChange={(e) => setWlPhone(e.target.value)} />
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="Queue & costs" title="Waitlist & Expenses"
+        sub={`${st.waitlistCount} waiting · this month net ${inr(st.monthNet)}`} />
+      {/* P&L hero */}
+      <div className="hero-grad rounded-[28px] p-5 sm:p-7 text-white relative overflow-hidden depth rise">
+        <div className="orb w-52 h-52 -right-12 -top-20 bg-gold-400/35 floaty-slow" />
+        <div className="relative flex flex-wrap items-end justify-between gap-5">
+          <div>
+            <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-gold-300 flex items-center gap-2">
+              <Wallet className="w-3.5 h-3.5" /> This month · profit &amp; loss
             </div>
-            <div className="flex gap-2">
-              {(['ANY', 'AC', 'NON_AC'] as const).map((z) => (
-                <button key={z} className={`chip ${wlZone === z ? 'on' : ''}`} onClick={() => setWlZone(z)}>{z === 'NON_AC' ? 'Non-AC' : z}</button>
-              ))}
-              <button className="btn-primary ml-auto" onClick={() => {
-                if (!wlName.trim()) { toast('Enter a name'); return; }
-                update((d) => { d.waitlist.push({ id: uid('wl'), name: wlName.trim(), phone: wlPhone || undefined, preferredZone: wlZone, preferredShift: 'full', createdAt: todayStr() }); logActivity(d, `Waitlist: ${wlName.trim()} added`); });
-                setWlName(''); setWlPhone(''); toast('Added to the waitlist ✓');
-              }}>Add</button>
+            <div className="font-display text-[44px] sm:text-[56px] leading-none font-bold mt-2">{inr(net)}</div>
+            <div className="text-sm text-emerald-50/90 mt-2">
+              Collected {inr(st.monthFees)} − Expenses {inr(st.monthExpenses)}
             </div>
           </div>
-          {s.waitlist.map((w, i) => (
-            <div key={w.id} className="flex items-center justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
-              <span><b className="text-emerald-800">{i + 1}.</b> {w.name} <span className="text-slate-400">({w.preferredZone === 'NON_AC' ? 'Non-AC' : w.preferredZone}){w.phone ? ` · ${w.phone}` : ''}</span></span>
-              <span className="flex gap-1">
-                {w.phone && <a className="chip" target="_blank" rel="noreferrer" href={waLink(w.phone, `Hello ${w.name}, a seat is now available at ${s.settings.hallName}. Please reply if you are interested.`)}>WhatsApp</a>}
-                <button className="chip !text-rose-700" onClick={() => update((d) => { d.waitlist = d.waitlist.filter((x) => x.id !== w.id); })}>Remove</button>
-              </span>
-            </div>
-          ))}
-          {s.waitlist.length === 0 && <p className="text-sm text-slate-500">The waitlist is empty.</p>}
+          <div className="flex gap-2.5">
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
+              <IndianRupee className="w-3.5 h-3.5 text-gold-300" /> In · {inr(st.monthFees)}
+            </span>
+            <span className="inline-flex items-center gap-1.5 text-xs font-semibold px-3 py-2 rounded-full bg-white/10 border border-white/20">
+              <Receipt className="w-3.5 h-3.5 text-gold-300" /> Out · {inr(st.monthExpenses)}
+            </span>
+          </div>
         </div>
-        <div className="space-y-4">
-          <div className="card p-5">
-            <h3 className="font-display font-bold mb-3">🧾 Expenses — ee month {inr(st.monthExpenses)}</h3>
-            <div className="flex flex-col gap-2 mb-3">
-              <input className="input" placeholder="Description (electricity bill…)" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} />
-              <div className="flex gap-2">
-                <select className="input" value={expCat} onChange={(e) => setExpCat(e.target.value)}>
-                  {cats.map((c) => <option key={c}>{c}</option>)}
-                </select>
-                <input className="input !w-32" placeholder="₹" inputMode="numeric" value={expAmt} onChange={(e) => setExpAmt(e.target.value.replace(/\D/g, ''))} />
-                <button className="btn-primary" onClick={() => {
-                  const amt = Number(expAmt); if (!amt) { toast('Enter an amount'); return; }
-                  update((d) => { d.expenses.unshift({ id: uid('exp'), date: todayStr(), category: expCat, description: expDesc, amount: amt, paidVia: 'Cash' }); logActivity(d, `Expense: ${expCat} ${inr(amt)}`); });
-                  setExpDesc(''); setExpAmt(''); toast('Expense recorded ✓');
-                }}>Add</button>
-              </div>
+      </div>
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5 items-start">
+        <div className="card p-5 sm:p-6 rise">
+          <CardHead icon={ListOrdered} title="Waitlist" sub="Next in line when a seat opens" />
+          <div className="grid grid-cols-2 gap-3">
+            <div>
+              <label className="label" htmlFor="wl-name">Name</label>
+              <input id="wl-name" className="input" placeholder="Student name" value={wlName} onChange={(e) => setWlName(e.target.value)} />
             </div>
-            {byCat.length > 0 && <Bars data={byCat} />}
-            {s.expenses.slice(0, 10).map((e) => (
-              <div key={e.id} className="flex justify-between py-2 border-b border-slate-100 last:border-0 text-sm">
-                <span>{e.category} <span className="text-slate-400">{e.description}</span></span>
-                <span className="flex items-center gap-2"><b>{inr(e.amount)}</b><span className="text-xs text-slate-400">{e.date}</span>
-                  <button className="text-rose-600" onClick={() => update((d) => { d.expenses = d.expenses.filter((x) => x.id !== e.id); })}><Trash2 className="w-3.5 h-3.5" /></button>
-                </span>
-              </div>
-            ))}
-            {s.expenses.length === 0 && <p className="text-sm text-slate-500">No expenses yet.</p>}
+            <div>
+              <label className="label" htmlFor="wl-phone">Phone</label>
+              <input id="wl-phone" className="input" placeholder="Mobile number" inputMode="tel" value={wlPhone} onChange={(e) => setWlPhone(e.target.value)} />
+            </div>
           </div>
-          <div className="card p-5 hero-grad !border-0 text-white">
-            <div className="text-xs uppercase tracking-wider text-emerald-200 font-bold">This month P&L</div>
-            <div className="font-display text-3xl font-bold mt-1">{inr(st.monthNet)}</div>
-            <div className="text-sm text-emerald-100">Collected {inr(st.monthFees)} − Expenses {inr(st.monthExpenses)}</div>
+          <div className="flex flex-wrap items-center gap-3 mt-3.5">
+            <div className="seg">
+              {(['ANY', 'AC', 'NON_AC'] as const).map((z) => (
+                <button key={z} className={wlZone === z ? 'on' : ''} onClick={() => setWlZone(z)}>
+                  {z === 'ANY' ? 'Any hall' : z === 'NON_AC' ? 'Non-AC' : 'AC'}
+                </button>
+              ))}
+            </div>
+            <button className="btn-primary ml-auto" onClick={() => {
+              if (!wlName.trim()) { toast('Enter a name'); return; }
+              update((d) => { d.waitlist.push({ id: uid('wl'), name: wlName.trim(), phone: wlPhone || undefined, preferredZone: wlZone, preferredShift: 'full', createdAt: todayStr() }); logActivity(d, `Waitlist: ${wlName.trim()} added`); });
+              setWlName(''); setWlPhone(''); toast('Added to the waitlist');
+            }}><Plus className="w-4 h-4" /> Add</button>
+          </div>
+          <div className="mt-4">
+            {s.waitlist.length === 0
+              ? <p className="text-sm text-slate-600">The waitlist is empty. When the hall fills up, names queue here.</p>
+              : s.waitlist.map((w, i) => (
+                <div key={w.id} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
+                  <div className="avatar w-9 h-9 !rounded-full text-[13px]" style={{ background: avatarGrad(w.name) }}>{i + 1}</div>
+                  <div className="flex-1 min-w-0">
+                    <div className="text-sm font-semibold truncate">{w.name}</div>
+                    <div className="text-xs text-slate-500">
+                      Prefers {w.preferredZone === 'NON_AC' ? 'Non-AC' : w.preferredZone === 'ANY' ? 'any hall' : 'AC'}
+                      {w.phone ? ` · ${w.phone}` : ''}
+                    </div>
+                  </div>
+                  {w.phone && (
+                    <a className="chip !min-h-[36px]" target="_blank" rel="noreferrer"
+                      href={waLink(w.phone, `Hello ${w.name}, a seat is now available at ${s.settings.hallName}. Please reply if you are interested.`)}>
+                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp
+                    </a>
+                  )}
+                  <button className="chip !min-h-[36px] !text-rose-700 !border-rose-200"
+                    onClick={() => update((d) => { d.waitlist = d.waitlist.filter((x) => x.id !== w.id); })}>Remove</button>
+                </div>
+              ))}
+          </div>
+        </div>
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+          <CardHead icon={Receipt} title="Expenses" sub={`This month so far: ${inr(st.monthExpenses)}`} />
+          <div>
+            <label className="label" htmlFor="exp-desc">Description</label>
+            <input id="exp-desc" className="input" placeholder="Electricity bill, water cans…" value={expDesc} onChange={(e) => setExpDesc(e.target.value)} />
+          </div>
+          <div className="grid grid-cols-[1fr_120px] gap-3 mt-3">
+            <div>
+              <label className="label" htmlFor="exp-cat">Category</label>
+              <select id="exp-cat" className="input" value={expCat} onChange={(e) => setExpCat(e.target.value)}>
+                {cats.map((c) => <option key={c}>{c}</option>)}
+              </select>
+            </div>
+            <div>
+              <label className="label" htmlFor="exp-amt">Amount (₹)</label>
+              <input id="exp-amt" className="input" placeholder="0" inputMode="numeric" value={expAmt}
+                onChange={(e) => setExpAmt(e.target.value.replace(/\D/g, ''))} />
+            </div>
+          </div>
+          <button className="btn-primary mt-4" onClick={() => {
+            const amt = Number(expAmt); if (!amt) { toast('Enter an amount'); return; }
+            update((d) => { d.expenses.unshift({ id: uid('exp'), date: todayStr(), category: expCat, description: expDesc, amount: amt, paidVia: 'Cash' }); logActivity(d, `Expense: ${expCat} ${inr(amt)}`); });
+            setExpDesc(''); setExpAmt(''); toast('Expense recorded');
+          }}><Plus className="w-4 h-4" /> Add expense</button>
+          {byCat.length > 0 && (
+            <div className="mt-5">
+              <div className="label">This month by category</div>
+              <Bars data={byCat} />
+            </div>
+          )}
+          <div className="mt-3">
+            {s.expenses.length === 0
+              ? <p className="text-sm text-slate-600">No expenses yet.</p>
+              : s.expenses.slice(0, 10).map((e) => (
+                <div key={e.id} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0 text-sm">
+                  <div className="icon-badge w-8 h-8 !rounded-[10px]" style={{ background: 'linear-gradient(140deg,#f59e0b,#b45309)' }}>
+                    <Coins className="w-4 h-4" />
+                  </div>
+                  <span className="flex-1 min-w-0 truncate font-medium">{e.category}
+                    {e.description && <span className="text-slate-500 font-normal"> · {e.description}</span>}</span>
+                  <span className="text-right shrink-0"><b className="text-pine-900">{inr(e.amount)}</b>
+                    <span className="block text-[11px] text-slate-500">{e.date}</span></span>
+                  <button aria-label="Delete expense" className="w-9 h-9 flex items-center justify-center rounded-xl text-rose-600 hover:bg-rose-50 shrink-0"
+                    onClick={() => update((d) => { d.expenses = d.expenses.filter((x) => x.id !== e.id); })}>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
           </div>
         </div>
       </div>
@@ -1002,57 +1708,83 @@ function Ops({ s }: { s: HallState }) {
 }
 
 /* ---------------- Studio ---------------- */
-function Studio({ s }: { s: HallState }) {
+function Studio({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   const [rule, setRule] = useState('');
   const [nameInput, setNameInput] = useState(s.userName || '');
+  const examples = [
+    '“Kavya joined seat AC-12, fee 1500” — admission',
+    '“Kavya paid 1500 fee” — payment + PAID',
+    '“Evening attendance 64” — attendance',
+    '“Seat AC-12 light is flickering, log a repair”',
+    '“Add Ravi to the waitlist, AC preferred”',
+    '“Add electricity bill expense 4200”',
+    '“Send the report” / “Draft a notice for tomorrow…”',
+    '“Remember: …” — deepuu learns the rule',
+  ];
   return (
-    <div className="space-y-4">
-      <PageTitle title="Studio" sub="Teach deepuu — rules, your name, memories" />
-      <div className="grid lg:grid-cols-2 gap-4">
-        <div className="card p-5">
-          <h3 className="font-display font-bold mb-3">🌸 deepuu memory</h3>
-          <label className="text-xs font-bold text-slate-500">YOUR NAME (deepuu will call you this)</label>
-          <div className="flex gap-2 mt-1 mb-4">
-            <input className="input" placeholder="Your name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
-            <button className="btn-primary" onClick={() => {
+    <div className="space-y-4 sm:space-y-5">
+      <PageTitle eyebrow="Teach your assistant" title="Studio" sub="Rules, your name, and everything deepuu remembers" />
+      <div className="grid lg:grid-cols-2 gap-4 sm:gap-5 items-start">
+        <div className="card p-5 sm:p-6 rise">
+          <div className="flex items-center gap-3.5 mb-5">
+            <div className="floaty"><DeepuuAvatar size={48} /></div>
+            <div>
+              <h3 className="font-display font-bold text-lg leading-tight text-pine-900">deepuu memory</h3>
+              <p className="text-xs text-slate-600">{s.memories.length} rule{s.memories.length === 1 ? '' : 's'} learned so far</p>
+            </div>
+          </div>
+          <label className="label" htmlFor="studio-name">Your name — deepuu will call you this</label>
+          <div className="flex gap-2.5 mb-5">
+            <input id="studio-name" className="input" placeholder="Your name" value={nameInput} onChange={(e) => setNameInput(e.target.value)} />
+            <button className="btn-primary shrink-0" onClick={() => {
               update((d) => { d.userName = nameInput.trim() || null; });
-              toast('Name saved ✓');
+              toast('Name saved');
             }}>Save</button>
           </div>
-          <label className="text-xs font-bold text-slate-500">TEACH A NEW RULE</label>
-          <div className="flex gap-2 mt-1">
-            <input className="input" placeholder="e.g. On Sundays the hall closes at 2 PM" value={rule} onChange={(e) => setRule(e.target.value)} />
-            <button className="btn-primary" onClick={() => {
+          <label className="label" htmlFor="studio-rule">Teach a new rule</label>
+          <div className="flex gap-2.5">
+            <input id="studio-rule" className="input" placeholder="e.g. On Sundays the hall closes at 2 PM"
+              value={rule} onChange={(e) => setRule(e.target.value)} />
+            <button className="btn-gold shrink-0" onClick={() => {
               if (!rule.trim()) return;
               update((d) => { d.memories.unshift({ id: uid('mem'), title: rule.trim().slice(0, 40), content: rule.trim(), learnedAt: new Date().toISOString() }); });
-              setRule(''); toast('deepuu learned that ✓');
-            }}>Teach</button>
+              setRule(''); toast('deepuu learned that');
+            }}><Sparkles className="w-4 h-4" /> Teach</button>
           </div>
-          <div className="mt-4 space-y-2">
-            {s.memories.map((m) => (
-              <div key={m.id} className="flex items-start justify-between gap-2 bg-emerald-50/70 border border-emerald-100 rounded-2xl px-3 py-2 text-sm">
-                <span>{m.content}</span>
-                <button className="text-rose-600 shrink-0" onClick={() => update((d) => { d.memories = d.memories.filter((x) => x.id !== m.id); })}>
-                  <Trash2 className="w-4 h-4" />
-                </button>
-              </div>
-            ))}
-            {s.memories.length === 0 && <p className="text-sm text-slate-500">No memories yet.</p>}
+          <div className="mt-5 space-y-2.5">
+            {s.memories.length === 0
+              ? <p className="text-sm text-slate-600">No memories yet. Teach deepuu your hall rules and she will remember them.</p>
+              : s.memories.map((m, i) => (
+                <div key={m.id} className="flex items-start gap-3 rounded-2xl border border-pine-600/15 bg-pine-50/70 px-4 py-3 text-sm rise"
+                  style={{ animationDelay: `${Math.min(i, 8) * 50}ms` }}>
+                  <Sparkles className="w-4 h-4 text-gold-600 shrink-0 mt-0.5" />
+                  <span className="flex-1 leading-relaxed">{m.content}</span>
+                  <button aria-label="Forget this rule" className="text-rose-600 shrink-0 w-8 h-8 -m-1 flex items-center justify-center rounded-lg hover:bg-rose-50"
+                    onClick={() => update((d) => { d.memories = d.memories.filter((x) => x.id !== m.id); })}>
+                    <Trash2 className="w-4 h-4" />
+                  </button>
+                </div>
+              ))}
           </div>
         </div>
-        <div className="card p-5">
-          <h3 className="font-display font-bold mb-2">What can deepuu do?</h3>
-          <ul className="text-sm space-y-2 text-slate-700">
-            <li>✅ "Kavya joined seat AC-12, fee 1500" — admission</li>
-            <li>✅ "Kavya paid 1500 fee" — payment + PAID</li>
-            <li>✅ "evening attendance 64" — attendance</li>
-            <li>✅ "Seat AC-12 light is flickering, log a repair"</li>
-            <li>✅ "Add Ravi to the waitlist, AC preferred"</li>
-            <li>✅ "Add electricity bill expense 4200"</li>
-            <li>✅ "Send the report" / "Draft a notice for tomorrow…"</li>
-            <li>✅ "Remember: …" — deepuu learns the rule</li>
+        <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '80ms' }}>
+          <CardHead icon={MessageCircle} title="What can deepuu do?" sub="Just say it in chat, in your own words" />
+          <ul className="space-y-2.5">
+            {examples.map((t) => (
+              <li key={t} className="flex items-start gap-3 text-sm text-slate-700 rounded-2xl bg-cream/80 border border-pine-800/5 px-4 py-3">
+                <span className="icon-badge w-6 h-6 !rounded-lg shrink-0 mt-px" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+                  <Check className="w-3.5 h-3.5" />
+                </span>
+                <span className="leading-relaxed">{t}</span>
+              </li>
+            ))}
           </ul>
-          <p className="text-xs text-slate-500 mt-3">All numbers come from real data only. deepuu never claims to have done something it hasn't.</p>
+          <p className="text-xs text-slate-600 leading-relaxed mt-4">
+            All numbers come from your real data only. deepuu never claims to have done something she has not.
+          </p>
+          <button className="btn-primary mt-4" onClick={() => go('chat')}>
+            <MessageCircle className="w-4 h-4" /> Chat with deepuu <ArrowRight className="w-4 h-4" />
+          </button>
         </div>
       </div>
     </div>
@@ -1060,91 +1792,170 @@ function Studio({ s }: { s: HallState }) {
 }
 
 /* ---------------- Settings ---------------- */
+function SettingRow({ icon: Icon, title, sub, right }: {
+  icon: any; title: string; sub?: string; right: React.ReactNode;
+}) {
+  return (
+    <div className="flex flex-wrap items-center gap-3.5 py-3.5 border-b border-pine-800/5 last:border-0">
+      <div className="icon-badge w-10 h-10 !rounded-[14px]" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+        <Icon className="w-5 h-5" />
+      </div>
+      <div className="flex-1 min-w-0">
+        <div className="text-sm font-bold text-pine-950">{title}</div>
+        {sub && <div className="text-xs text-slate-600 leading-snug mt-0.5">{sub}</div>}
+      </div>
+      <div className="ml-auto shrink-0">{right}</div>
+    </div>
+  );
+}
 function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
   const [cfg, setCfg] = useState(s.settings);
+  const [locking, setLocking] = useState(false);
   const fileRef = useRef<HTMLInputElement>(null);
-  const save = () => { update((d) => { d.settings = cfg; }); toast('Settings saved ✓'); };
+  const save = () => { update((d) => { d.settings = cfg; }); toast('Settings saved'); };
   const run = async (fn: () => Promise<string>) => {
     try { toast(await fn()); } catch (e: any) { toast(e?.message || 'Something failed'); }
   };
+  async function lock() {
+    setLocking(true);
+    try { await logout(); onLock(); }
+    catch (e: any) { toast(e?.message || 'Could not lock the app. Please try again.'); }
+    finally { setLocking(false); }
+  }
+  const permission = typeof Notification !== 'undefined' ? Notification.permission : 'unsupported';
   return (
-    <div className="space-y-4 max-w-2xl">
-      <PageTitle title="Settings" />
-      <div className="card p-5 space-y-3">
-        <h3 className="font-display font-bold">Hall</h3>
-        <input className="input" placeholder="Hall name" value={cfg.hallName} onChange={(e) => setCfg({ ...cfg, hallName: e.target.value })} />
-        <div className="grid grid-cols-2 gap-2">
-          <input className="input" placeholder="UPI ID" value={cfg.upiId} onChange={(e) => setCfg({ ...cfg, upiId: e.target.value })} />
-          <input className="input" placeholder="UPI payee name" value={cfg.upiPayeeName} onChange={(e) => setCfg({ ...cfg, upiPayeeName: e.target.value })} />
-          <input className="input" placeholder="Default AC fee" inputMode="numeric" value={cfg.defaultFeeAC}
-            onChange={(e) => setCfg({ ...cfg, defaultFeeAC: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
-          <input className="input" placeholder="Default Non-AC fee" inputMode="numeric" value={cfg.defaultFeeNonAC}
-            onChange={(e) => setCfg({ ...cfg, defaultFeeNonAC: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
-        </div>
-        {cfg.upiId && (
-          <div className="flex items-center gap-4">
-            <div dangerouslySetInnerHTML={{ __html: qrSvg(upiLink({ ...s, settings: cfg }, cfg.defaultFeeAC, cfg.hallName), 110) }} />
-            <span className="text-xs text-slate-500">UPI QR preview ({inr(cfg.defaultFeeAC)})</span>
+    <div className="space-y-4 sm:space-y-5 max-w-3xl">
+      <PageTitle eyebrow="Make it yours" title="Settings" sub="Hall details, the daily report, notifications and your data" />
+      <div className="card p-5 sm:p-6 rise">
+        <CardHead icon={BookOpen} title="Hall" sub="Name, UPI and default monthly fees" />
+        <div className="space-y-3.5">
+          <div>
+            <label className="label" htmlFor="set-hall">Hall name</label>
+            <input id="set-hall" className="input" placeholder="Hall name" value={cfg.hallName}
+              onChange={(e) => setCfg({ ...cfg, hallName: e.target.value })} />
           </div>
-        )}
-        <button className="btn-primary" onClick={save}>Save settings</button>
+          <div className="grid sm:grid-cols-2 gap-3.5">
+            <div>
+              <label className="label" htmlFor="set-upi">UPI ID</label>
+              <input id="set-upi" className="input" placeholder="name@bank" value={cfg.upiId}
+                onChange={(e) => setCfg({ ...cfg, upiId: e.target.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="set-payee">UPI payee name</label>
+              <input id="set-payee" className="input" placeholder="Name shown in UPI apps" value={cfg.upiPayeeName}
+                onChange={(e) => setCfg({ ...cfg, upiPayeeName: e.target.value })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="set-fee-ac">Default AC fee (₹)</label>
+              <input id="set-fee-ac" className="input" placeholder="0" inputMode="numeric" value={cfg.defaultFeeAC}
+                onChange={(e) => setCfg({ ...cfg, defaultFeeAC: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+            </div>
+            <div>
+              <label className="label" htmlFor="set-fee-na">Default Non-AC fee (₹)</label>
+              <input id="set-fee-na" className="input" placeholder="0" inputMode="numeric" value={cfg.defaultFeeNonAC}
+                onChange={(e) => setCfg({ ...cfg, defaultFeeNonAC: Number(e.target.value.replace(/\D/g, '')) || 0 })} />
+            </div>
+          </div>
+          {cfg.upiId && (
+            <div className="flex items-center gap-4 rounded-[22px] border border-pine-600/20 bg-pine-50/80 p-4">
+              <div className="bg-white rounded-2xl p-2 shadow-soft shrink-0"
+                dangerouslySetInnerHTML={{ __html: qrSvg(upiLink({ ...s, settings: cfg }, cfg.defaultFeeAC, cfg.hallName), 104) }} />
+              <div className="text-[13px] min-w-0">
+                <div className="font-bold text-pine-900 flex items-center gap-1.5"><QrCode className="w-4 h-4 text-pine-600" /> UPI QR preview</div>
+                <div className="text-slate-600 mt-0.5">{inr(cfg.defaultFeeAC)} · <span className="break-all">{cfg.upiId}</span></div>
+                <div className="text-xs text-slate-500 mt-1">Students see this QR on their seat when a fee is due.</div>
+              </div>
+            </div>
+          )}
+          <button className="btn-primary" onClick={save}><Check className="w-4 h-4" /> Save settings</button>
+        </div>
       </div>
 
-      <div className="card p-5 space-y-3">
-        <h3 className="font-display font-bold">🕘 Daily report</h3>
-        <label className="flex items-center justify-between text-sm font-semibold">
-          Daily report reminder
-          <input type="checkbox" className="w-5 h-5 accent-emerald-700" checked={cfg.reportEnabled}
-            onChange={(e) => setCfg({ ...cfg, reportEnabled: e.target.checked })} />
-        </label>
-        <label className="flex items-center justify-between text-sm font-semibold">
-          Report time
-          <input type="time" className="input !w-auto" value={cfg.reportTime}
-            onChange={(e) => setCfg({ ...cfg, reportTime: e.target.value || '21:00' })} />
-        </label>
-        <button className="btn-primary" onClick={save}>Save report settings</button>
-        <button className="btn-primary flex items-center gap-2" onClick={() => run(requestNotifications)}>
-          <Bell className="w-4 h-4" /> Turn on notifications
-        </button>
-        <p className="text-xs text-slate-500">
-          Permission: {typeof Notification !== 'undefined' ? Notification.permission : 'unsupported'}.
-          When on, you get the daily {cfg.reportTime} report, fee expiry and pending fee reminders.
-        </p>
-        <p className="text-xs text-slate-500">
+      <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '70ms' }}>
+        <CardHead icon={AlarmClock} title="Daily report & notifications" sub="A gentle nudge every evening, right on time" />
+        <SettingRow icon={CalendarClock} title="Daily report reminder"
+          sub={`A banner and notification when the report is ready at ${cfg.reportTime}.`}
+          right={<Switch checked={cfg.reportEnabled} label="Daily report reminder"
+            onChange={(v) => setCfg({ ...cfg, reportEnabled: v })} />} />
+        <SettingRow icon={Clock} title="Report time" sub="When the daily report becomes ready."
+          right={(
+            <input type="time" aria-label="Report time" className="input !w-auto shrink-0" value={cfg.reportTime}
+              onChange={(e) => setCfg({ ...cfg, reportTime: e.target.value || '21:00' })} />
+          )} />
+        <SettingRow icon={Bell} title="Notifications"
+          sub={permission === 'granted'
+            ? 'On — daily report, fee expiry and pending fee reminders.'
+            : permission === 'denied'
+              ? 'Blocked in this browser. Allow notifications in the browser site settings to turn them on.'
+              : permission === 'unsupported'
+                ? 'This browser does not support notifications.'
+                : 'Turn on for the daily report, fee expiry and pending fee reminders.'}
+          right={(
+            <span className="flex items-center gap-2 shrink-0">
+              <span className={`pill ${permission === 'granted' ? 'pill-green' : permission === 'denied' ? 'pill-rose' : 'pill-slate'}`}>
+                {permission === 'granted' ? 'ON' : permission === 'denied' ? 'BLOCKED' : permission === 'unsupported' ? 'UNSUPPORTED' : 'OFF'}
+              </span>
+              {permission !== 'granted' && permission !== 'unsupported' && (
+                <button className="btn-primary !min-h-[42px]" onClick={() => run(requestNotifications)}>
+                  <Bell className="w-4 h-4" /> Turn on
+                </button>
+              )}
+            </span>
+          )} />
+        <p className="text-xs text-slate-600 leading-relaxed mt-3">
           At report time you get a banner and a notification, with one-tap WhatsApp sending.
           If the app is closed, WhatsApp cannot be sent automatically — open the notification and send it.
         </p>
+        <button className="btn-primary mt-4" onClick={save}><Check className="w-4 h-4" /> Save report settings</button>
       </div>
 
-      <div className="card p-5 space-y-3">
-        <h3 className="font-display font-bold">Data & sync</h3>
-        <div className="flex flex-wrap gap-2">
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPush)}><CloudUpload className="w-4 h-4" /> Save to cloud</button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => run(cloudPull)}><CloudDownload className="w-4 h-4" /> Load from cloud</button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-backup-${todayStr()}.json`, JSON.stringify(getState(), null, 2), 'application/json')}>
-            <Download className="w-4 h-4" /> Backup JSON
+      <div className="card p-5 sm:p-6 rise" style={{ animationDelay: '140ms' }}>
+        <CardHead icon={Database} title="Data & sync" sub="Cloud backup, files and exports — your data stays yours" />
+        <div className="grid grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <button className="btn-ghost !justify-start" onClick={() => run(cloudPush)}><CloudUpload className="w-4 h-4 text-pine-600" /> Save to cloud</button>
+          <button className="btn-ghost !justify-start" onClick={() => run(cloudPull)}><CloudDownload className="w-4 h-4 text-pine-600" /> Load from cloud</button>
+          <button className="btn-ghost !justify-start"
+            onClick={() => download(`radha-backup-${todayStr()}.json`, JSON.stringify(getState(), null, 2), 'application/json')}>
+            <Download className="w-4 h-4 text-pine-600" /> Backup JSON
           </button>
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => fileRef.current?.click()}><Upload className="w-4 h-4" /> Restore JSON</button>
+          <button className="btn-ghost !justify-start" onClick={() => fileRef.current?.click()}>
+            <RotateCcw className="w-4 h-4 text-pine-600" /> Restore JSON
+          </button>
+          <button className="btn-ghost !justify-start"
+            onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}>
+            <ClipboardList className="w-4 h-4 text-pine-600" /> Sheets CSV export
+          </button>
           <input ref={fileRef} type="file" accept=".json,application/json" className="hidden" onChange={async (e) => {
             const f = e.target.files?.[0]; if (!f) return;
             try {
               const parsed = JSON.parse(await f.text());
               if (!Array.isArray(parsed.seats) || parsed.seats.length !== 100) throw new Error('bad');
               update((d) => { Object.assign(d, parsed); });
-              toast('Backup restored ✓');
+              toast('Backup restored');
             } catch { toast('That backup file is not valid'); }
             e.target.value = '';
           }} />
-          <button className="btn-ghost flex items-center gap-1.5" onClick={() => download(`radha-seating-${todayStr()}.csv`, seatsCsv(s), 'text/csv')}>
-            <ClipboardList className="w-4 h-4" /> Sheets CSV export
-          </button>
         </div>
-        <p className="text-xs text-slate-500">You can import the CSV into Google Sheets (File → Import). Cloud sync is saved on Netlify.</p>
+        <p className="text-xs text-slate-600 leading-relaxed mt-3.5">
+          You can import the CSV into Google Sheets (File → Import). Cloud sync is saved on Netlify.
+        </p>
       </div>
 
-      <button className="btn-ghost !text-rose-700 flex items-center gap-2" onClick={() => { logoutStandalone(); onLock(); }}>
-        <LogOut className="w-4 h-4" /> Lock app
-      </button>
+      <div className="card p-5 sm:p-6 rise !border-rose-200/70" style={{ animationDelay: '210ms' }}>
+        <div className="flex flex-wrap items-center gap-4">
+          <div className="icon-badge w-11 h-11" style={{ background: 'linear-gradient(140deg,#e11d48,#881337)' }}>
+            <Lock className="w-5 h-5" />
+          </div>
+          <div className="flex-1 min-w-[200px]">
+            <div className="font-display font-bold text-lg text-pine-950">Lock the app</div>
+            <p className="text-[13px] text-slate-600">Sign out on this device. You will need your password and authenticator code to come back in.</p>
+          </div>
+          <button className="btn-ghost !text-rose-700 !border-rose-300 hover:!bg-rose-50 !min-h-[48px] !px-5"
+            disabled={locking} onClick={lock}>
+            <LogOut className="w-4 h-4" /> {locking ? 'Locking…' : 'Lock app'}
+          </button>
+        </div>
+      </div>
     </div>
   );
 }
@@ -1152,15 +1963,37 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
 /* ---------------- shell ---------------- */
 export default function App() {
   const s = useStore();
-  const [unlocked, setUnlocked] = useState(() => {
-    try { return getStandaloneAuthStatus().authenticated; } catch { return false; }
-  });
+  const [phase, setPhase] = useState<'loading' | 'locked' | 'unlocked'>('loading');
+  const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
   const [tab, setTab] = useState<Tab>('home');
   const [more, setMore] = useState(false);
   const [toastMsg, setToastMsg] = useState('');
   const [reportBanner, setReportBanner] = useState(false);
   const notifiedRef = useRef('');
-  toastFn = (m: string) => { setToastMsg(m); setTimeout(() => setToastMsg(''), 3200); };
+  const toastTimer = useRef<number | undefined>(undefined);
+  toastFn = (m: string) => {
+    setToastMsg(m);
+    window.clearTimeout(toastTimer.current);
+    toastTimer.current = window.setTimeout(() => setToastMsg(''), 3400);
+  };
+  const unlocked = phase === 'unlocked';
+
+  // Resolve auth on mount: splash -> app, setup, or unlock.
+  useEffect(() => {
+    let live = true;
+    getAuthStatus()
+      .then((st) => {
+        if (!live) return;
+        setAuthStatus(st);
+        setPhase(st.authenticated ? 'unlocked' : 'locked');
+      })
+      .catch(() => {
+        if (!live) return;
+        setAuthStatus({ authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local' });
+        setPhase('locked');
+      });
+    return () => { live = false; };
+  }, []);
 
   // Daily report reminder: check every 30s + on open
   useEffect(() => {
@@ -1172,7 +2005,7 @@ export default function App() {
         const key = todayStr();
         if (notifiedRef.current !== key) {
           notifiedRef.current = key;
-          void showNotification('Radha Study Hall', '🕘 Today\'s report is ready. Open the app to send it on WhatsApp.');
+          void showNotification('Radha Study Hall', "Today's report is ready. Open the app to send it on WhatsApp.");
         }
       } else setReportBanner(false);
     };
@@ -1183,9 +2016,9 @@ export default function App() {
       const key = 'radha_reminded_' + todayStr();
       if (!localStorage.getItem(key) && 'Notification' in window && Notification.permission === 'granted') {
         const st = deriveStats(state);
-        if (st.overdue.length) void showNotification('Radha Study Hall', `⚠️ ${st.overdue.length} students fee overdue: ${st.overdue.slice(0,3).map(e=>e.name).join(', ')}`);
-        else if (st.expiringSoon.length) void showNotification('Radha Study Hall', `⏳ ${st.expiringSoon.length} students expiry daggara: ${st.expiringSoon.slice(0,3).map(e=>e.name).join(', ')}`);
-        if (st.pendingFeeCount) void showNotification('Radha Study Hall', `💰 Fee pending: ${st.pendingFeeCount} students, ${inr(st.pendingFeeAmount)}`);
+        if (st.overdue.length) void showNotification('Radha Study Hall', `${st.overdue.length} students have overdue fees: ${st.overdue.slice(0, 3).map((e) => e.name).join(', ')}`);
+        else if (st.expiringSoon.length) void showNotification('Radha Study Hall', `${st.expiringSoon.length} students are nearing expiry: ${st.expiringSoon.slice(0, 3).map((e) => e.name).join(', ')}`);
+        if (st.pendingFeeCount) void showNotification('Radha Study Hall', `Fees pending: ${st.pendingFeeCount} students, ${inr(st.pendingFeeAmount)}`);
         localStorage.setItem(key, '1');
       }
     } catch { /* noop */ }
@@ -1193,108 +2026,190 @@ export default function App() {
     return () => clearInterval(id);
   }, [unlocked, s.reports, s.settings]);
 
-  if (!unlocked) return <Unlock onUnlocked={() => setUnlocked(true)} />;
+  if (phase === 'loading') return <Splash hallName={s.settings.hallName} />;
+  if (!unlocked || !authStatus) {
+    return (
+      <Unlock
+        status={authStatus ?? { authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local' }}
+        hallName={s.settings.hallName}
+        onUnlocked={() => {
+          setAuthStatus((prev) => prev ? { ...prev, authenticated: true, setupRequired: false } : prev);
+          setPhase('unlocked');
+        }}
+      />
+    );
+  }
   const st = deriveStats(s);
-  const mobileMain: Tab[] = ['home', 'seating', 'chat', 'reports'];
+  const pct = st.totalSeats ? Math.round((st.occupied / st.totalSeats) * 100) : 0;
   const go = (t: Tab) => { setTab(t); setMore(false); window.scrollTo({ top: 0 }); };
+  const badge = (id: Tab) => id === 'repairs' && st.openRepairs > 0 ? st.openRepairs : 0;
 
   return (
-    <div className="min-h-screen lg:flex">
+    <div className="min-h-dvh lg:flex">
       {/* desktop sidebar */}
-      <aside className="hidden lg:flex flex-col w-64 shrink-0 p-4 sticky top-0 h-screen">
-        <div className="hero-grad rounded-[26px] p-5 text-white depth mb-4">
-          <div className="text-3xl floaty inline-block">📚</div>
-          <div className="font-display font-bold text-xl mt-1">{s.settings.hallName}</div>
-          <div className="text-xs text-emerald-100">{st.totalStudents} students · {st.empty} seats empty</div>
+      <aside className="hidden lg:block w-[278px] shrink-0 sticky top-0 h-dvh p-3.5 pr-0">
+        <div className="hero-grad h-full rounded-[30px] text-white flex flex-col p-5 relative overflow-hidden depth">
+          <div className="orb w-52 h-52 -right-20 -top-20 bg-gold-400/30" />
+          <div className="orb w-44 h-44 -left-20 bottom-24 bg-emerald-300/20" />
+          <div className="relative flex items-center gap-3">
+            <LogoMark size={48} orb />
+            <div className="min-w-0">
+              <div className="font-display font-bold text-[19px] leading-tight truncate">{s.settings.hallName}</div>
+              <div className="text-[11.5px] text-emerald-100/85">{st.totalStudents} students · {st.empty} seats empty</div>
+            </div>
+          </div>
+          <nav className="relative mt-6 space-y-1 overflow-y-auto no-scrollbar flex-1 -mx-1 px-1" aria-label="Main">
+            {NAV.map((n) => {
+              const active = tab === n.id;
+              return (
+                <button key={n.id} onClick={() => go(n.id)} aria-current={active ? 'page' : undefined}
+                  className={`relative w-full flex items-center gap-3 pl-4 pr-3 py-[11px] rounded-2xl text-sm font-semibold text-left transition-all duration-200
+                    ${active ? 'bg-white/15 text-white shadow-[inset_0_1px_0_rgba(255,255,255,.25)]' : 'text-emerald-50/75 hover:bg-white/10 hover:text-white hover:translate-x-0.5'}`}>
+                  {active && <span className="absolute left-0 top-1/2 -translate-y-1/2 w-[4px] h-6 rounded-full bg-gradient-to-b from-gold-300 to-gold-500 shadow-glow" />}
+                  <n.icon className={`w-[18px] h-[18px] shrink-0 ${active ? 'text-gold-300' : ''}`} />
+                  <span className="flex-1 truncate">{n.label}</span>
+                  {badge(n.id) > 0 && (
+                    <span className="bg-rose-500 text-white text-[10px] font-extrabold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center">{badge(n.id)}</span>
+                  )}
+                  {n.id === 'reports' && reportBanner && <span className="w-2.5 h-2.5 rounded-full bg-gold-300 animate-pulse shrink-0" />}
+                </button>
+              );
+            })}
+          </nav>
+          <button onClick={() => go('seating')} className="relative mt-4 glass-dark rounded-[22px] p-4 flex items-center gap-3.5 text-left tilt">
+            <Donut pct={pct} label="full" size={64} dark />
+            <span>
+              <span className="block font-display font-bold text-[15px] leading-tight">Hall occupancy</span>
+              <span className="block text-xs text-emerald-100/85 mt-0.5">{st.occupied} of {st.totalSeats} seats · AC {st.acOccupied}/{st.acTotal}</span>
+              <span className="block text-[11px] font-bold text-gold-300 mt-1">Open seating →</span>
+            </span>
+          </button>
         </div>
-        <nav className="space-y-1 overflow-y-auto">
-          {NAV.map((n) => (
-            <button key={n.id} onClick={() => go(n.id)}
-              className={`w-full flex items-center gap-3 px-4 py-2.5 rounded-2xl text-sm font-semibold transition-all ${
-                tab === n.id ? 'text-white depth' : 'text-emerald-950 hover:bg-white/70'}`}
-              style={tab === n.id ? { background: 'linear-gradient(135deg,#0e7a5f,#0b3d2e)' } : undefined}>
-              <n.icon className="w-4.5 h-4.5 w-[18px] h-[18px]" /> {n.label}
-              {n.id === 'repairs' && st.openRepairs > 0 && (
-                <span className="ml-auto bg-rose-500 text-white text-[10px] font-bold rounded-full px-2 py-0.5">{st.openRepairs}</span>
-              )}
-              {n.id === 'reports' && reportBanner && <span className="ml-auto w-2.5 h-2.5 rounded-full bg-amber-400 animate-pulse" />}
-            </button>
-          ))}
-        </nav>
       </aside>
 
-      <main className="flex-1 min-w-0 px-4 pt-4 pb-28 lg:pb-8 lg:px-8 max-w-6xl mx-auto w-full">
-        {/* mobile header */}
-        <header className="lg:hidden flex items-center justify-between mb-4">
-          <div>
-            <div className="font-display font-bold text-xl" style={{ color: 'var(--pine)' }}>{s.settings.hallName}</div>
-            <div className="text-xs text-slate-500">{st.totalStudents} students · {st.empty} empty · {inr(st.todayFees.total)} today</div>
+      <main className="flex-1 min-w-0">
+        {/* mobile sticky glass header */}
+        <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-cream/80 border-b border-pine-800/10"
+          style={{ paddingTop: 'env(safe-area-inset-top)' }}>
+          <div className="flex items-center gap-3 px-4 py-3 max-w-7xl mx-auto">
+            <LogoMark size={42} />
+            <div className="flex-1 min-w-0">
+              <div className="font-display font-bold text-[17px] leading-tight text-pine-900 truncate">{s.settings.hallName}</div>
+              <div className="flex gap-1.5 mt-1 overflow-x-auto no-scrollbar">
+                <span className="pill pill-green !normal-case !tracking-normal !text-[10.5px]">{st.totalStudents} students</span>
+                <span className="pill pill-slate !normal-case !tracking-normal !text-[10.5px]">{st.empty} empty</span>
+                <span className="pill pill-amber !normal-case !tracking-normal !text-[10.5px]">{inr(st.todayFees.total)} today</span>
+              </div>
+            </div>
+            <button aria-label={reportBanner ? 'Daily report is ready' : 'Reports'} onClick={() => go('reports')}
+              className="relative w-11 h-11 rounded-2xl bg-white/105 border border-pine-800/10 shadow-soft flex items-center justify-center text-pine-800 shrink-0">
+              <Bell className="w-5 h-5" />
+              {reportBanner && <span className="absolute top-2 right-2.5 w-2.5 h-2.5 rounded-full bg-gold-500 ring-2 ring-cream animate-pulse" />}
+            </button>
           </div>
-          <div className="w-11 h-11 rounded-2xl hero-grad text-white flex items-center justify-center text-xl depth floaty">📚</div>
         </header>
 
-        {reportBanner && tab !== 'reports' && (
-          <button onClick={() => go('reports')}
-            className="w-full text-left rounded-[22px] p-4 mb-4 text-white hero-grad depth rise flex items-center gap-3">
-            <span className="text-2xl">🕘</span>
-            <span className="flex-1">
-              <b className="font-display">It's time for today's report!</b>
-              <span className="block text-xs text-emerald-100">Report ready — tap to send it on WhatsApp</span>
-            </span>
-            <ChevronRight className="w-5 h-5" />
-          </button>
-        )}
+        <div className="max-w-7xl mx-auto w-full px-4 sm:px-6 lg:px-8 pt-4 sm:pt-6 lg:pt-8 pb-36 lg:pb-10">
+          {reportBanner && tab !== 'reports' && (
+            <button onClick={() => go('reports')}
+              className="w-full text-left rounded-[24px] p-4 sm:p-5 mb-4 sm:mb-5 text-white hero-grad depth rise flex items-center gap-3.5 relative overflow-hidden">
+              <span className="orb w-36 h-36 -right-8 -top-16 bg-gold-400/40" />
+              <span className="relative icon-badge w-11 h-11 !rounded-2xl shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
+                <AlarmClock className="w-[22px] h-[22px]" />
+              </span>
+              <span className="relative flex-1 min-w-0">
+                <b className="font-display text-[17px]">It is time for today's report</b>
+                <span className="block text-xs text-emerald-50/90 mt-0.5">Your report is ready — tap to send it on WhatsApp</span>
+              </span>
+              <ChevronRight className="relative w-5 h-5 shrink-0" />
+            </button>
+          )}
 
-        {tab === 'home' && <Overview s={s} go={go} />}
-        {tab === 'seating' && <Seating s={s} />}
-        {tab === 'students' && <Students s={s} />}
-        {tab === 'fees' && <Fees s={s} />}
-        {tab === 'attendance' && <Attendance s={s} />}
-        {tab === 'chat' && <Chat s={s} />}
-        {tab === 'reports' && <Reports s={s} />}
-        {tab === 'repairs' && <Repairs s={s} />}
-        {tab === 'ops' && <Ops s={s} />}
-        {tab === 'studio' && <Studio s={s} />}
-        {tab === 'settings' && <Settings s={s} onLock={() => setUnlocked(false)} />}
+          <div key={tab} className="page-enter">
+            {tab === 'home' && <Overview s={s} go={go} />}
+            {tab === 'seating' && <Seating s={s} />}
+            {tab === 'students' && <Students s={s} go={go} />}
+            {tab === 'fees' && <Fees s={s} />}
+            {tab === 'attendance' && <Attendance s={s} />}
+            {tab === 'chat' && <Chat s={s} />}
+            {tab === 'reports' && <Reports s={s} />}
+            {tab === 'repairs' && <Repairs s={s} />}
+            {tab === 'ops' && <Ops s={s} />}
+            {tab === 'studio' && <Studio s={s} go={go} />}
+            {tab === 'settings' && (
+              <Settings s={s} onLock={() => {
+                setAuthStatus((prev) => prev ? { ...prev, authenticated: false, setupRequired: false } : prev);
+                setPhase('locked');
+              }} />
+            )}
+          </div>
+        </div>
       </main>
 
-      {/* mobile bottom nav */}
-      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-3 safe-bottom">
-        <div className="glass-layer rounded-[26px] flex justify-around py-2 px-1 depth">
-          {mobileMain.map((id) => {
+      {/* mobile bottom nav with raised deepuu orb */}
+      <nav className="lg:hidden fixed bottom-0 inset-x-0 z-40 px-3 safe-bottom" aria-label="Main">
+        <div className="glass-layer rounded-[28px] grid grid-cols-5 items-end px-1.5 pt-1.5 pb-1.5 max-w-md mx-auto">
+          {(['home', 'seating'] as Tab[]).map((id) => {
             const n = NAV.find((x) => x.id === id)!;
             return (
-              <button key={id} onClick={() => go(id)}
-                className={`flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold relative ${
-                  tab === id ? 'text-white' : 'text-emerald-950'}`}
-                style={tab === id ? { background: 'linear-gradient(135deg,#0e7a5f,#0b3d2e)' } : undefined}>
+              <button key={id} onClick={() => go(id)} aria-current={tab === id ? 'page' : undefined}
+                className={`flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
+                  ${tab === id ? 'text-white depth' : 'text-pine-900/70'}`}
+                style={tab === id ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
                 <n.icon className="w-5 h-5" />{n.label}
-                {id === 'reports' && reportBanner && <span className="absolute top-1 right-2 w-2 h-2 rounded-full bg-amber-400 animate-pulse" />}
               </button>
             );
           })}
-          <button onClick={() => setMore(true)}
-            className="flex flex-col items-center gap-0.5 px-3 py-1.5 rounded-2xl text-[10px] font-bold text-emerald-950">
+          <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
+            className="flex flex-col items-center justify-end gap-0.5 min-h-[52px] text-[10px] font-extrabold text-pine-900">
+            <span className={`-mt-8 w-[58px] h-[58px] rounded-full flex items-center justify-center text-white ring-4 ring-cream shadow-orb transition-transform active:scale-95
+              ${tab === 'chat' ? 'scale-105' : ''}`}
+              style={{ background: 'linear-gradient(145deg,#fbbf24,#e07856 52%,#0e7a5f 130%)' }}>
+              <MessageCircle className="w-6 h-6" />
+            </span>
+            deepuu
+          </button>
+          <button onClick={() => go('reports')} aria-current={tab === 'reports' ? 'page' : undefined}
+            className={`relative flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold transition-all
+              ${tab === 'reports' ? 'text-white depth' : 'text-pine-900/70'}`}
+            style={tab === 'reports' ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+            <BarChart3 className="w-5 h-5" />Reports
+            {reportBanner && <span className="absolute top-2 right-3 w-2 h-2 rounded-full bg-gold-500 animate-pulse" />}
+          </button>
+          <button onClick={() => setMore(true)} aria-label="More sections"
+            className="flex flex-col items-center justify-center gap-0.5 min-h-[52px] rounded-[20px] text-[10px] font-bold text-pine-900/70">
             <MoreHorizontal className="w-5 h-5" />More
           </button>
         </div>
       </nav>
       {more && (
-        <Sheet title="Menu" onClose={() => setMore(false)}>
-          <div className="grid grid-cols-3 gap-2">
+        <Sheet title="All sections" sub="Everything in your hall, one tap away." onClose={() => setMore(false)}>
+          <div className="grid grid-cols-3 gap-2.5">
             {NAV.map((n) => (
               <button key={n.id} onClick={() => go(n.id)}
-                className={`card !rounded-2xl p-3 flex flex-col items-center gap-1.5 text-[11px] font-bold ${tab === n.id ? '!bg-emerald-100' : ''}`}>
-                <n.icon className="w-5 h-5 text-emerald-800" />{n.label}
+                className={`relative rounded-[20px] p-3.5 min-h-[84px] flex flex-col items-center justify-center gap-2 text-[11px] font-bold text-center border transition-all
+                  ${tab === n.id
+                    ? 'text-white border-transparent depth'
+                    : 'bg-white/105 text-pine-900 border-pine-800/10 shadow-soft'}`}
+                style={tab === n.id ? { background: 'linear-gradient(140deg,#12936f,#0b3d2e)' } : undefined}>
+                <n.icon className={`w-[22px] h-[22px] ${tab === n.id ? 'text-gold-300' : 'text-pine-600'}`} />
+                {n.label}
+                {badge(n.id) > 0 && (
+                  <span className="absolute top-2 right-2 bg-rose-500 text-white text-[10px] font-extrabold rounded-full min-w-[20px] h-5 px-1.5 flex items-center justify-center">{badge(n.id)}</span>
+                )}
+                {n.id === 'reports' && reportBanner && <span className="absolute top-2.5 right-2.5 w-2.5 h-2.5 rounded-full bg-gold-500 animate-pulse" />}
               </button>
             ))}
           </div>
         </Sheet>
       )}
       {toastMsg && (
-        <div className="fixed left-1/2 -translate-x-1/2 bottom-24 lg:bottom-8 z-[60] pop">
-          <div className="hero-grad text-white text-sm font-semibold px-5 py-3 rounded-full depth flex items-center gap-2">
-            <Check className="w-4 h-4" /> {toastMsg}
+        <div className="fixed left-1/2 bottom-[112px] lg:bottom-8 z-[70] toast-in w-max max-w-[92vw]" role="status">
+          <div className="glass-dark text-white text-sm font-semibold pl-4 pr-5 py-3.5 rounded-full flex items-center gap-2.5">
+            <span className="icon-badge w-6 h-6 !rounded-full shrink-0" style={{ background: 'linear-gradient(140deg,#fbbf24,#d97706)' }}>
+              <Check className="w-3.5 h-3.5" />
+            </span>
+            <span className="leading-snug">{toastMsg}</span>
           </div>
         </div>
       )}

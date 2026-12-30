@@ -2,21 +2,23 @@
 // The API key lives ONLY in Netlify environment variables (GEMINI_API_KEY),
 // never in browser code or the repo. Without the key this returns 503 and
 // the client falls back to the free model / local engine.
-import { verifySessionFromRequest, jsonRes } from './lib/shared.mjs';
+import {
+  isServerAuthConfigured,
+  jsonRes,
+  verifySessionFromRequestAsync
+} from './lib/shared.mjs';
 
 const MODEL = process.env.GEMINI_MODEL || 'gemini-2.5-flash';
 
 export default async (req) => {
   if (req.method !== 'POST') return jsonRes(405, { error: 'method_not_allowed' });
 
-  const user = verifySessionFromRequest(req);
+  const user = await verifySessionFromRequestAsync(req);
   if (!user) {
-    // Standalone Browser-Vault mode: no server auth env configured, so there is
-    // no session cookie to verify. Allow same-origin browser requests only.
-    const serverAuthConfigured = Boolean(
-      (process.env.RADHA_ADMIN_PASS_HASH || '').trim() &&
-      (process.env.RADHA_ADMIN_TOTP_SECRET || '').trim()
-    );
+    // Standalone Browser-Vault mode: no server auth configured yet (neither
+    // env vars nor the one-time stored setup), so there is no session cookie
+    // to verify. Allow same-origin browser requests only until setup exists.
+    const serverAuthConfigured = await isServerAuthConfigured();
     const origin = req.headers.get('origin') || req.headers.get('referer') || '';
     let sameOrigin = false;
     try { sameOrigin = new URL(origin).host === new URL(req.url).host; } catch {}
