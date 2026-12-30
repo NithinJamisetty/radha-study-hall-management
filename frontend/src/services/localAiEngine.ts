@@ -28,31 +28,20 @@ export function getLocalDashboardStats(): DashboardStats {
   const today = new Date().toISOString().split('T')[0];
   const initial: DashboardStats = {
     today,
-    totalActiveStudents: 78,
-    todayNewAdmissions: 3,
+    totalActiveStudents: 0,
+    todayNewAdmissions: 0,
     todayStudentsLeft: 0,
-    todayFeeCollected: 12500,
-    todayFeePaidCount: 8,
-    morningAttendance: 42,
-    afternoonAttendance: 38,
-    eveningAttendance: 64,
-    openMaintenanceTickets: 1,
-    recentMaintenance: [
-      {
-        id: 'm-1',
-        item: 'AC',
-        location: 'ROOM 2',
-        issue: 'AC in Room 2 is not working',
-        priority: 'HIGH',
-        status: 'OPEN'
-      }
-    ],
+    todayFeeCollected: 0,
+    todayFeePaidCount: 0,
+    morningAttendance: 0,
+    afternoonAttendance: 0,
+    eveningAttendance: 0,
+    openMaintenanceTickets: 0,
+    recentMaintenance: [],
     todayReport: {
       id: 'rep-' + today,
       reportDate: today,
-      formattedMarkdown: compileReportMarkdown(today, 78, 3, 0, 12500, 8, 42, 38, 64, [
-        '• ROOM 2 AC — AC in Room 2 is not working'
-      ]),
+      formattedMarkdown: compileReportMarkdown(today, 0, 0, 0, 0, 0, 0, 0, 0, []),
       status: 'PENDING_APPROVAL',
       draftCreatedAt: new Date().toISOString(),
       dispatchChannel: 'WHATSAPP'
@@ -141,6 +130,19 @@ _Generated automatically by Radha Study Hall Intelligence Engine_`;
 
 export function processMessageLocally(text: string): ChatResponse {
   const lower = text.toLowerCase().trim();
+  const looksLikeQuestion = lower.endsWith('?') ||
+    /^(how|what|who|when|where|why|which|is|are|can|do|does|did|entha|enni|evaru|eppudu|ekkada|enduku|emiti|ela)\b/.test(lower) ||
+    /\b(how many|how much|entha mandi)\b/.test(lower);
+  if (looksLikeQuestion) {
+    return {
+      messageId: 'msg-' + Date.now(),
+      reply: '',
+      intent: 'QUESTION_NO_UPDATE',
+      isCorrection: false,
+      extracted: {},
+      timestamp: new Date().toISOString()
+    };
+  }
   const isCorrection = lower.includes('correction') || lower.includes('correct that') || lower.includes('actually') || lower.includes('not 5');
 
   const stats = getLocalDashboardStats();
@@ -273,7 +275,7 @@ export function processMessageLocally(text: string): ChatResponse {
 
   const replyText = replies.length > 0
     ? `✅ ${replies.join(' & ')}. Today's 8:00 PM WhatsApp Daily Report has been updated automatically!`
-    : `Got your update: "${text}". Radha Study Hall records and the 8:00 PM report are updated.`;
+    : `I could not extract any numbers or actions from: "${text}". Nothing was changed. Try e.g. "5 new students joined" or "Collected ₹12,500 from 8 students".`;
 
   return {
     messageId: 'msg-' + Date.now(),

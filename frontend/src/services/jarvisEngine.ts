@@ -128,9 +128,20 @@ export function clearJarvisMemories(): JarvisMemory[] {
  * Autonomous Jarvis Response Processor
  * Handles training, memory recall, operational advice, message drafting, math, and general assistance.
  */
+const QUESTION_STARTERS = ['how', 'what', 'who', 'when', 'where', 'why', 'which', 'is ', 'are ', 'can ', 'do ', 'does ', 'did ', 'entha', 'enni', 'evaru', 'eppudu', 'ekkada', 'enduku', 'emiti', 'em ', 'ela'];
+export function isQuestionText(text: string): boolean {
+  const lower = text.trim().toLowerCase();
+  return lower.endsWith('?') || QUESTION_STARTERS.some(q => lower.startsWith(q)) ||
+    /\b(how many|how much|entha mandi|enni unnayi|cheppu|telusa)\b/.test(lower);
+}
+export function isTeluguTransliteration(text: string): boolean {
+  return /\b(entha|enni|unnaru|unnayi|cheyagalaru|cheppu|meeru|nenu|kavali|avunu|kadu|ledu|undi|eppudu|ekkada|evaru|emiti|ela|students entha|fee kattaru|kattina|vaccharu)\b/i.test(text);
+}
+
 export function processJarvisMessage(text: string): ChatResponse {
   const trimmed = text.trim();
   const lower = trimmed.toLowerCase();
+  const isQuestion = isQuestionText(trimmed);
 
   // 1. TEACHING / LEARNING INTENT: "remember that...", "learn this...", "from now on...", "our wifi is..."
   const isLearnIntent = 
@@ -224,6 +235,51 @@ export function processJarvisMessage(text: string): ChatResponse {
     return handleJarvisChecklist(trimmed, lower);
   }
 
+  // 6b. CAPABILITIES QUESTION: "what can you do?" / "meeru em cheyagalaru?"
+  if (lower.includes('what can you do') || lower.includes('em cheyagalaru') || lower.includes('emi cheyagalaru') || lower.includes('what do you do')) {
+    const telugu = isTeluguTransliteration(trimmed);
+    return {
+      messageId: 'msg-' + Date.now(),
+      reply: telugu
+        ? `Nenu Radha Study Hall management ki help chestha:\n• Students, seats, fees, attendance gurinchi real data tho answer istha\n• Admission / fee collection / attendance updates record chestha\n• Seat assign, vacate, move lanti panulu chestha\n• Notices mariyu WhatsApp messages draft chestha\n• Rules gurthu pettukunta ("remember that..." ani cheppandi)\n\nAdagandi, nenu answer istha.`
+        : `I help manage Radha Study Hall:\n• Answer questions about students, seats, fees and attendance using live app data\n• Record admissions, fee collections and attendance updates\n• Assign, vacate or move seats\n• Draft notices and WhatsApp messages\n• Remember rules you teach me ("remember that...")\n\nAsk me anything about the hall.`,
+      intent: 'CAPABILITIES',
+      isCorrection: false,
+      extracted: {},
+      timestamp: new Date().toISOString()
+    };
+  }
+
+  // 6c. DATA QUESTIONS: answer from live stats, never treat a question as an update
+  if (isQuestion && /(student|seat|occupancy|fee|paid|attendance|admission|entha|enni|kattaru|vaccharu)/.test(lower)) {
+    const stats = getLocalDashboardStats();
+    const telugu = isTeluguTransliteration(trimmed);
+    const lines: string[] = [];
+    if (/(fee|paid|kattaru|kattina|collection)/.test(lower)) {
+      lines.push(telugu
+        ? `Ivala fee kattina students: ${stats.todayFeePaidCount} (total ₹${stats.todayFeeCollected.toLocaleString()} collect ayindi).`
+        : `Students who paid fees today: ${stats.todayFeePaidCount} (₹${stats.todayFeeCollected.toLocaleString()} collected).`);
+    }
+    if (/(attendance|vaccharu|present)/.test(lower)) {
+      lines.push(telugu
+        ? `Attendance — Morning: ${stats.morningAttendance ?? 0}, Afternoon: ${stats.afternoonAttendance ?? 0}, Evening: ${stats.eveningAttendance ?? 0}.`
+        : `Attendance — Morning: ${stats.morningAttendance ?? 0}, Afternoon: ${stats.afternoonAttendance ?? 0}, Evening: ${stats.eveningAttendance ?? 0}.`);
+    }
+    if (/(student|seat|occupancy|admission|entha|enni)/.test(lower) || lines.length === 0) {
+      lines.push(telugu
+        ? `Active students: ${stats.totalActiveStudents}. Ivala kotta admissions: ${stats.todayNewAdmissions}.`
+        : `Active students: ${stats.totalActiveStudents}. New admissions today: ${stats.todayNewAdmissions}.`);
+    }
+    return {
+      messageId: 'msg-' + Date.now(),
+      reply: lines.join('\n'),
+      intent: 'DATA_ANSWER',
+      isCorrection: false,
+      extracted: {},
+      timestamp: new Date().toISOString()
+    };
+  }
+
   // 7. STUDY HALL OPERATIONAL DATA LOGGING (Admissions, Fees, Attendance, Maintenance)
   const isOperationalUpdate =
     lower.includes('joined') ||
@@ -238,7 +294,7 @@ export function processJarvisMessage(text: string): ChatResponse {
     lower.includes('repair') ||
     lower.includes('complaint');
 
-  if (isOperationalUpdate) {
+  if (isOperationalUpdate && !isQuestion) {
     const baseResponse = processMessageLocally(trimmed);
     return {
       ...baseResponse,
@@ -482,7 +538,7 @@ function handleJarvisSuggestions(text: string, lower: string): ChatResponse {
     messageId: 'msg-' + Date.now(),
     reply: `🌟 **Radha Jarvis Operational Guidance:**
 
-Based on current performance (185 Active Students, 84% Occupancy):
+Based on current performance (${getLocalDashboardStats().totalActiveStudents} Active Students):
 • **Daily Priority:** Maintain strict cabin discipline and high-speed Wi-Fi stability.
 • **Financial Tip:** Ensure all pending dues are audited before the 10th of each month.
 • **Action Item:** Keep ACs regulated at 24°C for maximum comfort and minimum electricity cost.
@@ -636,7 +692,7 @@ I have processed your instruction:
 
 • **Autonomous Status:** Ready to execute.
 • **Memory Indexed:** ${memories.length} rules, contacts & policies active.
-• **Study Hall Status:** 185 Active Students, all systems operational.
+• **Study Hall Status:** ${getLocalDashboardStats().totalActiveStudents} Active Students, all systems operational.
 
 💡 *You can command me to draft WhatsApp notices, give revenue advice, calculate profits, create staff checklists, or remember any new operational rule!*`,
     intent: 'GENERAL_CHAT',

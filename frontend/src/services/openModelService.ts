@@ -4,7 +4,8 @@
  */
 
 import { processMessageLocally } from './localAiEngine.ts';
-import { processJarvisMessage, getJarvisMemories } from './jarvisEngine.ts';
+import { processJarvisMessage, getJarvisMemories, isQuestionText } from './jarvisEngine.ts';
+import { getLocalDashboardStats } from './localAiEngine.ts';
 import { fetchSeats, getSeatSummary } from './seatService.ts';
 import {
   executeStructuredSeatToolAction,
@@ -24,6 +25,12 @@ Radha Study Hall Profile:
   * Afternoon Shift: 12:00 PM – 5:00 PM
   * Evening Shift: 5:00 PM – 11:00 PM
 - Daily 8:00 PM WhatsApp Group Report is sent to administrators by 8:15 PM deadline.
+
+Accuracy rules (strict):
+- Answer ONLY from the live hall status and stats given below. Never invent student counts, occupancy, fees or attendance. If a number is not given, say you do not have it.
+- A question is never an update. Never claim records were updated, synced or queued unless an action below was actually executed.
+- Reply in the user's language. If the user writes Telugu transliteration (Latin script), reply in the same Telugu transliteration. If English, reply in English.
+- Do not use markdown bold (**). Plain text with simple line breaks.
 
 Operational Agent Tools:
 1. When greeted (e.g., "hi", "hello"), respond warmly and ask how you can help with Radha Study Hall today.
@@ -101,12 +108,25 @@ export async function fetchOpenAiModelResponse(
     // non-fatal
   }
 
+  let statsContext = '';
+  try {
+    const st = getLocalDashboardStats();
+    statsContext = `\n\nLive Dashboard Stats today: Active Students ${st.totalActiveStudents}, New Admissions ${st.todayNewAdmissions}, Students Left ${st.todayStudentsLeft}, Fee Collected ₹${st.todayFeeCollected} from ${st.todayFeePaidCount} students, Attendance Morning ${st.morningAttendance ?? 0} / Afternoon ${st.afternoonAttendance ?? 0} / Evening ${st.eveningAttendance ?? 0}, Open Maintenance Tickets ${st.openMaintenanceTickets}.`;
+  } catch { /* non-fatal */ }
+
   const memories = getJarvisMemories();
   const memoryContext = memories.length > 0 
     ? `\n\nLearned Study Hall Custom Rules:\n${memories.map(m => `- [${m.category.toUpperCase()}] ${m.title}: ${m.content}`).join('\n')}`
     : '';
 
-  const fullSystemPrompt = SYSTEM_PROMPT + liveSeatContext + memoryContext;
+  const fullSystemPrompt = SYSTEM_PROMPT + liveSeatContext + statsContext + memoryContext;
+
+  // Exact-answer route: capability + data questions are answered from live app data,
+  // so the free model can never invent counts or repeat a canned insight.
+  if (isQuestionText(trimmed) && /(what can you do|em cheyagalaru|how many|how much|entha|enni|students|seats|occupancy|fees? paid|paid.*fee|attendance)/i.test(trimmed)) {
+    const exact = processJarvisMessage(trimmed);
+    if (exact.intent === 'CAPABILITIES' || exact.intent === 'DATA_ANSWER') return exact;
+  }
 
   // Try 1: Direct Open AI Model Inference (POST JSON)
   try {
@@ -127,8 +147,7 @@ export async function fetchOpenAiModelResponse(
       },
       body: JSON.stringify({
         messages,
-        model: 'openai',
-        seed: 42
+        model: 'openai'
       }),
       signal: controller.signal
     });
@@ -202,8 +221,8 @@ async function handleModelOutput(originalText: string, rawReply: string): Promis
     } catch (e) {
       console.warn('Error parsing model extracted block:', e);
     }
-  } else {
-    // If user provided numbers, run local extractor as well to ensure dashboard stats update
+  } else if (!isQuestionText(originalText)) {
+    // If user provided numbers in an update (not a question), run local extractor
     const local = processMessageLocally(originalText);
     if (local.extracted && Object.keys(local.extracted).length > 0) {
       extracted = local.extracted;

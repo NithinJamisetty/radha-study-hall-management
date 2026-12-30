@@ -839,16 +839,17 @@ export const ChatWidget: React.FC<ChatWidgetProps> = ({
                 {/* Formatted Text */}
                 <div className="whitespace-pre-wrap font-normal space-y-1">
                   {m.text.split('\n').map((line, idx) => {
-                    if (line.startsWith('*') && line.endsWith('*')) {
-                      return <p key={idx} className="font-bold text-slate-900">{line.replace(/\*/g, '')}</p>;
+                    const clean = line.replace(/\*\*(.+?)\*\*/g, '$1').replace(/`([^`]+)`/g, '$1');
+                    if (line.trim().startsWith('**')) {
+                      return <p key={idx} className="font-bold text-slate-900">{clean.replace(/\*/g, '')}</p>;
                     }
                     if (line.startsWith('• ') || line.startsWith('- ')) {
-                      return <p key={idx} className="pl-2 text-slate-700">{line}</p>;
+                      return <p key={idx} className="pl-2 text-slate-700">{clean}</p>;
                     }
                     if (line.startsWith('```')) {
                       return null;
                     }
-                    return <p key={idx}>{line}</p>;
+                    return <p key={idx}>{clean}</p>;
                   })}
                 </div>
 
