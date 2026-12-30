@@ -143,6 +143,31 @@ export function processJarvisMessage(text: string): ChatResponse {
   const lower = trimmed.toLowerCase();
   const isQuestion = isQuestionText(trimmed);
 
+  // 0. NAME: correction or introduction — remember it, never assume a name
+  const nameMatch = trimmed.match(/(?:na peru|my name is|call me|nannu)\s+([A-Za-z][A-Za-z ]{1,30}?)(?:\s+ani|\s+kaadhu|\s+kadu|[.,!?]|$)/i) ||
+    trimmed.match(/^([A-Za-z]{3,20})\s*,?\s*(?:nithinuu+\s*)?(?:kaadhu|kadu|not that)/i);
+  if (nameMatch && !/(na peru enti|what is my name)/.test(lower) && !/^(enti|emiti)$/i.test(nameMatch[1].trim()) && /(peru|name|call me|kaadhu|kadu)/i.test(lower)) {
+    const name = nameMatch[1].trim().replace(/\s+/g, ' ');
+    const pretty = name.charAt(0).toUpperCase() + name.slice(1);
+    addJarvisMemory('User Name', `The user's name is ${pretty}. Always call them ${pretty}.`, 'contact', trimmed);
+    return {
+      messageId: 'msg-' + Date.now(),
+      reply: `Sare ${pretty}, gurthu pettukunna ✓ Inka ninnu ${pretty} ane pilustha.`,
+      intent: 'LEARNED_MEMORY', isCorrection: true, extracted: {},
+      timestamp: new Date().toISOString()
+    };
+  }
+  if (/(na peru enti|what is my name|my name enti)/.test(lower)) {
+    const nameMem = getJarvisMemories().find(m => m.title === 'User Name');
+    const known = nameMem?.content.match(/name is ([A-Za-z ]+?)\./)?.[1];
+    return {
+      messageId: 'msg-' + Date.now(),
+      reply: known ? `Nee peru ${known} 😊` : `Nuvvu inka nee peru cheppaledu naaku. Cheppu, gurthu pettukunta.`,
+      intent: 'MEMORY_RECALL', isCorrection: false, extracted: {},
+      timestamp: new Date().toISOString()
+    };
+  }
+
   // 1. TEACHING / LEARNING INTENT: "remember that...", "learn this...", "from now on...", "our wifi is..."
   const isLearnIntent = 
     lower.startsWith('remember that') ||
@@ -191,7 +216,9 @@ export function processJarvisMessage(text: string): ChatResponse {
     lower.includes('draft a message') ||
     lower.includes('draft message') ||
     lower.includes('write a notice') ||
-    lower.includes('write a message for whatsapp')
+    lower.includes('write a message for whatsapp') ||
+    (lower.includes('notice') && /(draft|chey|rayi|raayi|prepare)/.test(lower)) ||
+    (lower.includes('message') && /(draft|chey|rayi|raayi)/.test(lower))
   ) {
     return handleJarvisDrafting(trimmed, lower);
   }
@@ -241,8 +268,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     return {
       messageId: 'msg-' + Date.now(),
       reply: telugu
-        ? `Cheppu nithinuuu, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance updates record chestha\n• Seat assign, vacate, move chestha\n• Notices, WhatsApp messages draft chestha\n• Nuvvu cheppina rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`
-        : `Cheppu nithinuuu 😄 I look after your study hall:\n• Students, seats, fees, attendance — answers from live data\n• Record admissions, fee collections and attendance\n• Assign, vacate or move seats\n• Draft notices and WhatsApp messages\n• Remember rules you teach me\n\nEm kavalo adugu, chesestha.`,
+        ? `Cheppu, nenu nee study hall panulu anni chustha 😄\n• Students, seats, fees, attendance — real data tho answer istha\n• Admission, fee collection, attendance updates record chestha\n• Seat assign, vacate, move chestha\n• Notices, WhatsApp messages draft chestha\n• Nuvvu cheppina rules gurthu pettukunta\n\nEm kavalo adugu, chesestha.`
+        : `Cheppu 😄 I look after your study hall:\n• Students, seats, fees, attendance — answers from live data\n• Record admissions, fee collections and attendance\n• Assign, vacate or move seats\n• Draft notices and WhatsApp messages\n• Remember rules you teach me\n\nEm kavalo adugu, chesestha.`,
       intent: 'CAPABILITIES',
       isCorrection: false,
       extracted: {},
@@ -257,8 +284,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     const lines: string[] = [];
     if (/(fee|paid|kattaru|kattina|collection)/.test(lower)) {
       lines.push(telugu
-        ? `Ivala fee kattina vallu ${stats.todayFeePaidCount} mandi nithinuuu, total ₹${stats.todayFeeCollected.toLocaleString()} collect ayindi.`
-        : `${stats.todayFeePaidCount} students paid today nithinuuu, ₹${stats.todayFeeCollected.toLocaleString()} collected.`);
+        ? `Ivala fee kattina vallu ${stats.todayFeePaidCount} mandi, total ₹${stats.todayFeeCollected.toLocaleString()} collect ayindi.`
+        : `${stats.todayFeePaidCount} students paid today, ₹${stats.todayFeeCollected.toLocaleString()} collected.`);
     }
     if (/(attendance|vaccharu|present)/.test(lower)) {
       lines.push(telugu
@@ -267,8 +294,8 @@ export function processJarvisMessage(text: string): ChatResponse {
     }
     if (/(student|seat|occupancy|admission|entha|enni)/.test(lower) || lines.length === 0) {
       lines.push(telugu
-        ? `Active students ${stats.totalActiveStudents} mandi unnaru nithinuuu. Ivala kotta admissions ${stats.todayNewAdmissions}.`
-        : `Active students: ${stats.totalActiveStudents} nithinuuu. New admissions today: ${stats.todayNewAdmissions}.`);
+        ? `Active students ${stats.totalActiveStudents} mandi unnaru. Ivala kotta admissions ${stats.todayNewAdmissions}.`
+        : `Active students: ${stats.totalActiveStudents}. New admissions today: ${stats.todayNewAdmissions}.`);
     }
     return {
       messageId: 'msg-' + Date.now(),
@@ -666,7 +693,7 @@ function handleJarvisGeneralChat(text: string, lower: string): ChatResponse {
   if (isGreeting) {
     return {
       messageId: 'msg-' + Date.now(),
-      reply: `Heyy nithinuuu 👋 Nenu ikkade, nee study hall chusukuntunna.
+      reply: `Heyy 👋 Nenu ikkade, nee study hall chusukuntunna.
 
 Em cheyamantav? Students/fees/attendance adugu, leda admission/fee update cheppu record chestha, seat change cheyamanna chestha, notice draft cheyamanna chestha.
 
@@ -680,7 +707,7 @@ Cheppu, em pani undi?`,
 
   return {
     messageId: 'msg-' + Date.now(),
-    reply: `Ardham ayindi nithinuuu, kani deeniki na daggara saraina answer ledu ippudu 🙈
+    reply: `Ardham ayindi, kani deeniki na daggara saraina answer ledu ippudu 🙈
 
 Nenu students, seats, fees, attendance gurinchi correct ga cheptha, updates record chestha, notices draft chestha. Ala adigi chudu, ventane answer istha.`,
     intent: 'GENERAL_CHAT',

@@ -165,6 +165,9 @@ export default function App() {
       setSeatSummary(liveSummary);
 
       const localFallback = getLocalDashboardStats();
+      if (localFallback.totalActiveStudents !== liveSummary.occupied) {
+        saveLocalDashboardStats({ ...localFallback, totalActiveStudents: liveSummary.occupied }, true);
+      }
       try {
         const data = await api.getDashboardStats();
         setStats({

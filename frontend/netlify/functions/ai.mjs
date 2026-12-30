@@ -10,7 +10,18 @@ export default async (req) => {
   if (req.method !== 'POST') return jsonRes(405, { error: 'method_not_allowed' });
 
   const user = verifySessionFromRequest(req);
-  if (!user) return jsonRes(401, { error: 'unauthorized' });
+  if (!user) {
+    // Standalone Browser-Vault mode: no server auth env configured, so there is
+    // no session cookie to verify. Allow same-origin browser requests only.
+    const serverAuthConfigured = Boolean(
+      (process.env.RADHA_ADMIN_PASS_HASH || '').trim() &&
+      (process.env.RADHA_ADMIN_TOTP_SECRET || '').trim()
+    );
+    const origin = req.headers.get('origin') || req.headers.get('referer') || '';
+    let sameOrigin = false;
+    try { sameOrigin = new URL(origin).host === new URL(req.url).host; } catch {}
+    if (serverAuthConfigured || !sameOrigin) return jsonRes(401, { error: 'unauthorized' });
+  }
 
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
   if (!apiKey) return jsonRes(503, { error: 'no_api_key' });

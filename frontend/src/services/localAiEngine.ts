@@ -214,9 +214,10 @@ export function processMessageLocally(text: string): ChatResponse {
   }
 
   // 4. Maintenance parsing ("ac in room 2 is not working", "fan broken", "light not working", "wifi down")
-  if (lower.includes('not working') || lower.includes('broken') || lower.includes('complaint') || lower.includes('repair') || lower.includes('leak') || lower.includes('down')) {
+  if (lower.includes('not working') || lower.includes('broken') || lower.includes('complaint') || lower.includes('repair') || lower.includes('leak') || lower.includes('down') || lower.includes('flicker') || lower.includes('pani cheyatledu') || lower.includes('panicheyatledu') || lower.includes('sarichey') || lower.includes('log chey')) {
     const roomMatch = lower.match(/room\s*(\w+)/i);
-    const loc = roomMatch ? `ROOM ${roomMatch[1].toUpperCase()}` : 'STUDY HALL';
+    const seatMatch = lower.match(/seat\s*([a-z]{1,2}-?\d{1,3})/i);
+    const loc = seatMatch ? `SEAT ${seatMatch[1].toUpperCase()}` : roomMatch ? `ROOM ${roomMatch[1].toUpperCase()}` : 'STUDY HALL';
     let item = 'APPLIANCE';
     if (lower.includes('ac')) item = 'AC';
     else if (lower.includes('light')) item = 'LIGHTS';

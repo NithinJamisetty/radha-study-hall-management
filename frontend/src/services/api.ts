@@ -617,7 +617,15 @@ export const api = {
     } catch {}
 
     const stats = getLocalDashboardStats();
-    return stats.recentMaintenance;
+    return (stats.recentMaintenance || []).map((t: any) => ({
+      id: t.id,
+      itemName: t.itemName || t.item || 'Issue',
+      location: t.location || 'STUDY HALL',
+      issueDescription: t.issueDescription || t.issue || '',
+      priority: t.priority || 'HIGH',
+      status: t.status || 'OPEN',
+      reportedDate: t.reportedDate || ''
+    }));
   },
 
   async getTrainingTemplate() {
