@@ -509,13 +509,35 @@ netlify-drawer, [data-netlify-drawer], #netlify-badge, .netlify-badge { display:
 body.overlay-open .mobile-bottom-nav { display: none !important; }
 .mobile-bottom-nav { transition: transform .25s cubic-bezier(.16,1,.3,1), opacity .25s; }
 
-/* Chat page fits the viewport exactly: mobile header (~80px + safe-area)
-   on top, slim bottom nav (~53px + safe-area) below, composer always
-   visible; only the messages area scrolls. dvh tracks the keyboard. */
+/* iOS keyboard open (body.keyboard-open, set from visualViewport + focus in
+   App.tsx): the bottom nav would otherwise float above the keyboard eating
+   space, and the suggestion chips are not needed while typing. */
+body.keyboard-open .mobile-bottom-nav { display: none !important; }
+body.keyboard-open .chat-chips { display: none !important; }
+body.keyboard-open .chat-hero { padding-top: .5rem; padding-bottom: .5rem; margin-bottom: .5rem; }
+
+/* Chat tab: body itself never scrolls, so iOS has nothing to shove upward
+   when the keyboard opens; only the messages area scrolls. */
+@media (max-width: 1023px) {
+  body.chat-tab {
+    position: fixed; inset: 0; width: 100%;
+    overflow: hidden; overscroll-behavior: none;
+  }
+}
+
+/* Chat page fits the *visual* viewport exactly (--vvh is kept in sync with
+   visualViewport.height in App.tsx, so it shrinks above the iOS keyboard):
+   mobile header (~80px + safe-area) on top, slim bottom nav (~53px +
+   safe-area) below when the keyboard is closed, composer directly above
+   the keyboard when it is open; only the messages area scrolls. */
 .chat-page {
   display: flex; flex-direction: column;
-  height: calc(100dvh - 80px - env(safe-area-inset-top));
+  height: calc(var(--vvh, 100dvh) - 80px - env(safe-area-inset-top));
   padding-bottom: calc(62px + env(safe-area-inset-bottom));
+  overscroll-behavior: contain;
+}
+body.keyboard-open .chat-page {
+  padding-bottom: 8px;
 }
 .chat-page > .page-enter { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-shell { flex: 1; min-height: 0; }

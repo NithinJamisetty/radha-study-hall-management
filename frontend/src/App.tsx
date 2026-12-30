@@ -27,6 +27,53 @@ import { HallWorld } from './scene.tsx';
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
 
+/** iOS keyboard handling: track the visual viewport so layouts can size to
+ *  the space actually visible above the keyboard, and flag body.keyboard-open
+ *  (hides the bottom nav + chat chips) while a text field is focused on
+ *  mobile. Blur / keyboard close restores everything. */
+function useKeyboardViewport() {
+  useEffect(() => {
+    const vv = window.visualViewport;
+    const editable = (el: EventTarget | null): boolean => {
+      if (!(el instanceof HTMLElement)) return false;
+      if (el.isContentEditable) return true;
+      if (el.tagName === 'TEXTAREA') return true;
+      if (el.tagName !== 'INPUT') return false;
+      const type = (el as HTMLInputElement).type;
+      return !['checkbox', 'radio', 'file', 'hidden', 'button', 'submit', 'reset', 'range', 'color', 'date', 'time', 'month', 'week'].includes(type);
+    };
+    const mobile = () => window.matchMedia('(max-width: 1023px)').matches;
+    let focused = false;
+    const update = () => {
+      const height = vv ? vv.height : window.innerHeight;
+      document.documentElement.style.setProperty('--vvh', `${height}px`);
+      document.documentElement.style.setProperty('--vv-offset-top', `${vv ? vv.offsetTop : 0}px`);
+      const shrunk = window.innerHeight - height > 150;
+      document.body.classList.toggle('keyboard-open', mobile() && (focused || shrunk));
+    };
+    const onFocusIn = (e: FocusEvent) => { if (editable(e.target)) { focused = true; update(); } };
+    const onFocusOut = () => {
+      window.setTimeout(() => { focused = editable(document.activeElement); update(); }, 60);
+    };
+    document.addEventListener('focusin', onFocusIn);
+    document.addEventListener('focusout', onFocusOut);
+    vv?.addEventListener('resize', update);
+    vv?.addEventListener('scroll', update);
+    window.addEventListener('resize', update);
+    window.addEventListener('orientationchange', update);
+    update();
+    return () => {
+      document.removeEventListener('focusin', onFocusIn);
+      document.removeEventListener('focusout', onFocusOut);
+      vv?.removeEventListener('resize', update);
+      vv?.removeEventListener('scroll', update);
+      window.removeEventListener('resize', update);
+      window.removeEventListener('orientationchange', update);
+      document.body.classList.remove('keyboard-open');
+    };
+  }, []);
+}
+
 function useStore(): HallState {
   return useSyncExternalStore(subscribe, getState, getState);
 }
@@ -1849,7 +1896,7 @@ function Chat({ s }: { s: HallState }) {
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <div className="hero-grad hero-rose hero-anim rounded-[22px] sm:rounded-[26px] px-4 py-2.5 sm:px-5 sm:py-4 text-white flex items-center gap-3 depth mb-2.5 sm:mb-3 relative overflow-hidden shrink-0">
+      <div className="chat-hero hero-grad hero-rose hero-anim rounded-[22px] sm:rounded-[26px] px-4 py-2.5 sm:px-5 sm:py-4 text-white flex items-center gap-3 depth mb-2.5 sm:mb-3 relative overflow-hidden shrink-0">
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
         <div className="relative shrink-0">
@@ -1960,7 +2007,7 @@ function Chat({ s }: { s: HallState }) {
         )}
         <div ref={endRef} />
       </div>
-      <div className="flex gap-2 overflow-x-auto no-scrollbar py-2 sm:py-2.5 shrink-0 -mx-1 px-1">
+      <div className="chat-chips flex gap-2 overflow-x-auto no-scrollbar py-2 sm:py-2.5 shrink-0 -mx-1 px-1">
         {chips.map((c, i) => (
           <button key={c.label} className="chip chip-in !min-h-[34px] sm:!min-h-[40px] !text-xs sm:!text-[13px] shadow-soft shrink-0" style={{ animationDelay: `${i * 60}ms` }}
             onClick={() => send(c.label)}>
@@ -1995,7 +2042,7 @@ function Chat({ s }: { s: HallState }) {
           </button>
         </div>
       )}
-      <form className="flex gap-2 sm:gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <form className="chat-composer flex gap-2 sm:gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
         <input ref={fileRef} type="file" className="hidden"
           accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
@@ -2628,6 +2675,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
 
 /* ---------------- shell ---------------- */
 export default function App() {
+  useKeyboardViewport();
   const s = useStore();
   const [phase, setPhase] = useState<'loading' | 'locked' | 'unlocked'>('loading');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);
@@ -2644,6 +2692,12 @@ export default function App() {
     toastTimer.current = window.setTimeout(() => setToastMsg(''), 3400);
   };
   const unlocked = phase === 'unlocked';
+  // Chat tab: lock body scroll so iOS cannot shove the whole page up when
+  // the keyboard opens; only the messages area scrolls.
+  useEffect(() => {
+    document.body.classList.toggle('chat-tab', unlocked && tab === 'chat');
+    return () => document.body.classList.remove('chat-tab');
+  }, [unlocked, tab]);
 
   // Resolve auth on mount: splash -> app, setup, or unlock.
   useEffect(() => {

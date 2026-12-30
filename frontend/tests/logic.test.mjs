@@ -1184,7 +1184,7 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs.readFileSync('src/index.css', 'utf8');
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
-    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(100dvh - 80px - env\(safe-area-inset-top\)\);/);
+    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(var\(--vvh, 100dvh\) - 80px - env\(safe-area-inset-top\)\);/); // visual viewport, shrinks above iOS keyboard
     assert.match(css, /padding-bottom: calc\(62px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
     assert.match(app, /chat-bg flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
@@ -1195,7 +1195,31 @@ check('data attachment: csv context + seating import detection', () => {
   });
 }
 
+
   const fs2 = await import('node:fs');
+  check('mobile: iOS keyboard hides nav/chips, composer sits above keyboard', () => {
+    const app = fs2.readFileSync('src/App.tsx', 'utf8');
+    const css = fs2.readFileSync('src/index.css', 'utf8');
+    // visualViewport tracking + focus detection drives body.keyboard-open
+    assert.match(app, /function useKeyboardViewport\(\)/);
+    assert.match(app, /window\.visualViewport/);
+    assert.match(app, /addEventListener\('focusin'/);
+    assert.match(app, /addEventListener\('focusout'/);
+    assert.match(app, /classList\.toggle\('keyboard-open'/);
+    assert.match(app, /setProperty\('--vvh'/);
+    assert.match(app, /useKeyboardViewport\(\);/); // mounted at App root (all inputs)
+    // nav + chips hide while typing, composer padding collapses to keyboard
+    assert.match(css, /body\.keyboard-open \.mobile-bottom-nav \{ display: none !important; \}/);
+    assert.match(css, /body\.keyboard-open \.chat-chips \{ display: none !important; \}/);
+    assert.match(css, /body\.keyboard-open \.chat-page \{[\s\S]*?padding-bottom: 8px;/);
+    assert.match(app, /chat-chips flex gap-2/);
+    assert.match(app, /chat-composer flex gap-2/);
+    // body scroll locked on chat tab: no page shove-up on keyboard open
+    assert.match(app, /classList\.toggle\('chat-tab'/);
+    assert.match(css, /body\.chat-tab \{[\s\S]*?position: fixed;[\s\S]*?overflow: hidden; overscroll-behavior: none;/);
+    // composer controls stay compact 44px on mobile
+    assert.match(app, /w-\[44px\] h-\[44px\] sm:w-\[54px\]/);
+  });
   check('mobile: no horizontal overflow at 320-430px (grid base column + guards)', () => {
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
     const css = fs2.readFileSync('src/index.css', 'utf8');
