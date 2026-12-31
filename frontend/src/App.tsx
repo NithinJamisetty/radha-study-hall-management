@@ -9,8 +9,8 @@ import {
   Sun, Sunrise, Sunset, Trash2, TrendingUp, TriangleAlert, Upload, Users, Wallet, Wrench, X,
 } from 'lucide-react';
 import {
-  Gender, HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, changeCapacity,
-  deriveStats, findSeat, formatChatTime, getState, logActivity, normalizeState, planCapacityChange, resetAllData,
+  Gender, HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, changeCapacity, clearChat,
+  deriveStats, findSeat, formatChatTime, getState, logActivity, normalizeState, planCapacityChange, pruneChatForNewDay, resetAllData,
   resetSeating, stripChatMarkdown, subscribe, todayStr, uid, update,
 } from './store.ts';
 import { chat } from './bot.ts';
@@ -33,8 +33,10 @@ type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
 /** Keyboard flag only: while a text field is focused on mobile, hide the
  *  bottom nav / chat chips / app header so the single chat card gets the
  *  space. Sizing is pure CSS (100dvh flex column + interactive-widget=
- *  resizes-content): no visual-viewport height hacks or transforms, which
- *  caused the keyboard jump and bubble ghosting on iOS. */
+ *  resizes-content): no viewport height hacks or transforms, which
+ *  caused the keyboard jump and bubble ghosting on iOS. (The chat does
+ *  listen to viewport resize, but only to re-pin scroll to the latest
+ *  message after the keyboard opens/closes.) */
 function useKeyboardFlag() {
   useEffect(() => {
     const editable = (el: EventTarget | null): boolean => {
@@ -1832,6 +1834,12 @@ function Chat({ s }: { s: HallState }) {
   const [drag, setDrag] = useState(false);
   const [importOffer, setImportOffer] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
   const [preview, setPreview] = useState<{ plan: ImportPlan; fileName: string } | null>(null);
+  const [confirmClear, setConfirmClear] = useState(false);
+  // Daily fresh start even if the app stays open past IST midnight.
+  useEffect(() => {
+    const t = window.setInterval(() => { pruneChatForNewDay(); }, 30000);
+    return () => window.clearInterval(t);
+  }, []);
   const endRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
@@ -1861,13 +1869,53 @@ function Chat({ s }: { s: HallState }) {
   // bubble occupies the reply's place in flow, so when the reply swaps
   // in, previous bubbles do not re-layout and no settle re-pins are
   // needed (those repeated jumps were the visible layout shift).
+  const nearBottomRef = useRef(true);
+  const pinTimerRef = useRef<number | undefined>(undefined);
+  const scrollLatestRef = useRef(scrollToLatest);
+  useEffect(() => { scrollLatestRef.current = scrollToLatest; });
   const firstChatRender = useRef(true);
   useEffect(() => {
     if (firstChatRender.current) { firstChatRender.current = false; return; }
+    nearBottomRef.current = true;
     const raf = requestAnimationFrame(() => scrollToLatest('smooth'));
     return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.chat.length, busy, importOffer]);
+
+  // Keyboard open/close resizes the messages area (nav + header hide and
+  // return, dvh changes). The browser keeps scrollTop, so after closing
+  // the keyboard the last message ends up cut off below the composer and
+  // needs a manual scroll. Pin it back — but ONLY if the user was already
+  // near the bottom; never yank someone reading history. Listeners are
+  // for scroll pinning only: no height hacks, no transforms.
+  const pinLatestAfterSettle = (behavior: ScrollBehavior = 'auto') => {
+    if (!nearBottomRef.current) return;
+    window.clearTimeout(pinTimerRef.current);
+    pinTimerRef.current = window.setTimeout(() => {
+      if (nearBottomRef.current) scrollLatestRef.current(behavior);
+    }, 350);
+  };
+  useEffect(() => {
+    const el = messagesRef.current;
+    if (!el) return;
+    let lastHeight = el.clientHeight;
+    const ro = typeof ResizeObserver !== 'undefined'
+      ? new ResizeObserver(() => {
+          const h = el.clientHeight;
+          if (h !== lastHeight) { lastHeight = h; pinLatestAfterSettle(); }
+        })
+      : null;
+    ro?.observe(el);
+    const vv = window.visualViewport;
+    const onVvResize = () => pinLatestAfterSettle();
+    vv?.addEventListener('resize', onVvResize);
+    return () => {
+      ro?.disconnect();
+      vv?.removeEventListener('resize', onVvResize);
+      window.clearTimeout(pinTimerRef.current);
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   async function onFile(f: File) {
     setReading(true);
@@ -1948,7 +1996,11 @@ function Chat({ s }: { s: HallState }) {
       {/* ONE chat card: messages + typing live in the same box — composer
           is the card footer below a divider, never a separate floating box */}
       <div className={`chat-card chat-bg flex flex-col flex-1 min-h-0 overflow-hidden rounded-[20px] lg:rounded-[26px] border border-white/70 shadow-soft transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
-      <div ref={messagesRef} className="chat-messages relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-3 min-h-0 px-2 lg:px-4 pt-3 scroll-pt-3 scroll-pb-3">
+      <div ref={messagesRef} className="chat-messages relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-3 min-h-0 px-2 lg:px-4 pt-3 scroll-pt-3 scroll-pb-3"
+        onScroll={(e) => {
+          const el = e.currentTarget;
+          nearBottomRef.current = el.scrollHeight - el.scrollTop - el.clientHeight <= 120;
+        }}>
         {s.chat.length === 0 && (
           <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
@@ -2081,6 +2133,13 @@ function Chat({ s }: { s: HallState }) {
         </div>
       )}
       <div className="chat-composer flex items-center gap-2 sm:gap-2.5 shrink-0 border-t border-pine-900/10 bg-white/55 px-2 py-2 lg:px-4 lg:py-3">
+        {s.chat.length > 0 && (
+          <button type="button" aria-label="Clear chat" title="Clear chat"
+            className="btn-ghost !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
+            disabled={busy} onClick={() => setConfirmClear(true)}>
+            <Trash2 className="w-5 h-5" />
+          </button>
+        )}
         <button type="button" aria-label="Attach a picture or file"
           className="btn-ghost !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
@@ -2110,9 +2169,8 @@ function Chat({ s }: { s: HallState }) {
               e.preventDefault(); void send();
             }
           }}
-          onFocus={() => {
-            window.setTimeout(() => scrollToLatest('smooth'), 350);
-          }} />
+          onFocus={() => pinLatestAfterSettle('smooth')}
+          onBlur={() => pinLatestAfterSettle()} />
         <button type="button" onClick={() => void send()} className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
@@ -2125,6 +2183,19 @@ function Chat({ s }: { s: HallState }) {
         accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
         onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
       {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
+      {confirmClear && (
+        <Sheet title="Clear chat?" sub="All messages will be removed on every device. Your name, memories, notices and reports are kept."
+          onClose={() => setConfirmClear(false)}>
+          <div className="flex gap-2.5">
+            <button className="btn-ghost flex-1 !min-h-[50px]" onClick={() => setConfirmClear(false)}>Cancel</button>
+            <button className="btn-primary flex-1 !min-h-[50px]" onClick={() => {
+              clearChat(); setConfirmClear(false); toast('Chat cleared 🧹');
+            }}>
+              <Trash2 className="w-4 h-4" /> Clear chat
+            </button>
+          </div>
+        </Sheet>
+      )}
     </div>
   );
 }

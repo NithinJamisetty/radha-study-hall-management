@@ -396,6 +396,19 @@ check('bot casual chat never dead-ends (em chestunav / what are you doing)', () 
   }
   assert.match(bot.handleLocally('thank you').reply, /Anytime/);
   assert.match(bot.handleLocally('good night').reply, /Good night/);
+  // acknowledgements are answered locally, never sent to the AI brain
+  for (const q of ['okay', 'ok', 'sare', 'hmm', 'okay deepuu', 'avunu']) {
+    const r = bot.handleLocally(q);
+    assert.ok(r, `no reply for ${q}`);
+    assert.match(r.reply, /^Okay/, q);
+    assert.doesNotMatch(r.reply, /AI brain/, q);
+  }
+  // AI failure causes are distinguishable in the fallback
+  assert.match(bot.describeAiError('unauthorized'), /signed-in session/);
+  assert.match(bot.describeAiError('no_api_key'), /not set up/);
+  assert.match(bot.describeAiError('gemini_error', 429), /usage limit/);
+  assert.match(bot.describeAiError('gemini_error', 500), /error \(500\)/);
+  assert.match(bot.describeAiError('timeout'), /too long/);
 });
 
 // 14. Server-side auth: one fixed setup in the cloud doc (auth.mjs handler
@@ -529,6 +542,8 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
       { password: 'correct-password', totpCode: totpNow(secret), rememberMe: true }));
     assert.equal(remembered.statusCode, 200);
     assert.match(remembered.headers['set-cookie'], /Max-Age=2592000/);
+    assert.match(remembered.headers['set-cookie'], /Expires=/); // WKWebView persistence
+    assert.match(remembered.headers['set-cookie'], /Path=\/; HttpOnly; Secure; SameSite=Lax/);
     const short = await handler(ev('POST', '/login',
       { password: 'correct-password', totpCode: totpNow(secret), rememberMe: false }));
     assert.equal(short.statusCode, 200);
@@ -1214,10 +1229,11 @@ check('data attachment: csv context + seating import detection', () => {
   });
   check('v1 chat migration learns name from correction, replies in English', () => {
     store.__resetStore(); backing.clear();
+    const todaySec = Math.floor(Date.now() / 1000) - 120;
     backing.set('radha_jarvis_chat_history_v1', JSON.stringify({ messages: [
       { sender: 'bot', text: '**Daily Operations Insight**', timestamp: 'not-a-date' },
-      { sender: 'user', text: 'deepthi, nithinuu kaadhu', timestamp: 1767225600 },
-      { sender: 'bot', text: 'ok', timestamp: 1767225660000 },
+      { sender: 'user', text: 'deepthi, nithinuu kaadhu', timestamp: todaySec },
+      { sender: 'bot', text: 'ok', timestamp: (todaySec + 60) * 1000 },
     ] }));
     const m = store.getState();
     assert.equal(m.userName, 'Deepthi');
@@ -1231,7 +1247,7 @@ check('data attachment: csv context + seating import detection', () => {
     store.__resetStore(); backing.clear();
     const st = store.emptyState();
     st.chat = [
-      { id: 'm1', role: 'user', text: 'na peru Deepthi', at: 1767225600 },
+      { id: 'm1', role: 'user', text: 'na peru Deepthi', at: Math.floor(Date.now() / 1000) - 120 },
       { id: 'm2', role: 'bot', text: 'later', at: 'garbage' },
     ];
     backing.set('radha_v3_store', JSON.stringify(st));
@@ -1241,9 +1257,10 @@ check('data attachment: csv context + seating import detection', () => {
   });
   check('sync merge repairs + sorts chat from both devices', () => {
     const a = store.emptyState(), b = store.emptyState();
-    a.chat = [{ id: 'm2', role: 'bot', text: 'two', at: 1767225660 }];
+    const baseMs = Date.now() - 180000;
+    a.chat = [{ id: 'm2', role: 'bot', text: 'two', at: Math.floor((baseMs + 120000) / 1000) }];
     b.chat = [
-      { id: 'm1', role: 'user', text: 'one', at: '2026-01-01T00:00:00.000Z' },
+      { id: 'm1', role: 'user', text: 'one', at: new Date(baseMs).toISOString() },
       { id: 'm3', role: 'bot', text: 'three', at: 'junk' },
     ];
     const m = sync.mergeStates(a, b);
@@ -1349,13 +1366,21 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /last\.offsetHeight > el\.clientHeight - 16/); // long reply: show its start
     assert.match(app, /requestAnimationFrame\(\(\) => scrollToLatest\('auto'\)\)/); // on open
     assert.match(app, /\[s\.chat\.length, busy, importOffer\]/); // on send/reply
-    assert.doesNotMatch(app, /addEventListener\('resize'/); // no resize re-pins (visible jumps)
-    assert.doesNotMatch(app, /450\);|650\);/); // no settle re-pin timeouts
+    // keyboard close/open: re-pin latest after layout settles, only when
+    // the user was near the bottom (never yank history readers)
+    assert.match(app, /nearBottomRef\.current = el\.scrollHeight - el\.scrollTop - el\.clientHeight <= 120/);
+    assert.match(app, /new ResizeObserver/);
+    assert.match(app, /visualViewport/);
+    assert.match(app, /addEventListener\('resize', onVvResize\)/); // scroll pinning only
+    assert.match(app, /pinLatestAfterSettle/);
+    assert.match(app, /\}, 350\);/); // settle delay before pinning
+    assert.match(app, /onBlur=\{\(\) => pinLatestAfterSettle\(\)\}/); // keyboard close
+    assert.doesNotMatch(app, /450\);|650\);/); // no old settle re-pin timeouts
     assert.match(app, /ONE smooth scroll per change/);
     assert.match(css, /@keyframes msg-in-l \{ from \{ opacity: 0; \}/); // fade only, no push
     assert.match(app, /minHeight: 52, minWidth: 72/); // typing bubble reserves reply space
     assert.match(app, /DeepuuAvatar size=\{26\} subtle mood="thinking"/); // same avatar as reply
-    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest\('smooth'\)/); // one focus scroll
+    assert.match(app, /onFocus=\{\(\) => pinLatestAfterSettle\('smooth'\)\}/); // keyboard open re-pin
     // height budget: 44px header + slim hero + 44px composer + 56px nav
     // leaves >=65% of a 780px iPhone screen for messages
     assert.match(css, /- 44px - env\(safe-area-inset-top\)/);
@@ -1367,7 +1392,7 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs2.readFileSync('src/index.css', 'utf8');
     // focus detection only drives body.keyboard-open; sizing is CSS dvh
     assert.match(app, /function useKeyboardFlag\(\)/);
-    assert.doesNotMatch(app, /visualViewport/); // no viewport height hacks (jump/ghosting)
+    assert.doesNotMatch(app, /--vvh|visualViewport\.height/); // viewport used for scroll pinning only, no height hacks
     assert.doesNotMatch(css, /--vvh/);
     assert.match(app, /addEventListener\('focusin'/);
     assert.match(app, /addEventListener\('focusout'/);
@@ -1535,7 +1560,7 @@ check('data attachment: csv context + seating import detection', () => {
     assert.equal(viewport.clampVisualViewportHeight(300, 800), 300);
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
     assert.doesNotMatch(app, /clampVisualViewportHeight/); // chat no longer uses it
-    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest/); // re-pin latest after keyboard opens
+    assert.match(app, /onFocus=\{\(\) => pinLatestAfterSettle/); // re-pin latest after keyboard opens
     const css = fs2.readFileSync('src/index.css', 'utf8');
     assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/);
   });
@@ -1573,6 +1598,72 @@ check('chat: duplicate bot greetings deduped within 10 minutes', () => {
     { id: 'd', role: 'bot', text: 'Hey Deepthi! I am deepuu.', at: new Date(t + 20 * 60000).toISOString() },
   ]);
   assert.equal(out.length, 3);
+});
+
+check('chat: clear button + clearChat tombstones, memories/name kept', () => {
+  store.__resetStore(); store.getState();
+  const now = new Date().toISOString();
+  store.update((d) => {
+    d.chat.push({ id: 'c1', role: 'user', text: 'hi', at: now });
+    d.chat.push({ id: 'c2', role: 'bot', text: 'hello', at: now });
+    d.memories.push({ id: 'mem-1', title: 'Rule', content: 'Sunday half day', learnedAt: now });
+    d.userName = 'Deepthi';
+    d.notices.push({ id: 'n1', date: store.todayStr(), topic: 'T', body: 'B', createdAt: now });
+    d.reports.push({ id: 'r1', date: store.todayStr(), body: 'report', sentAt: now });
+  });
+  const other = JSON.parse(JSON.stringify(store.getState())); // second device pre-clear
+  assert.equal(store.clearChat(), 2);
+  const s = store.getState();
+  assert.equal(s.chat.length, 0);
+  assert.equal(s.memories.length, 1);
+  assert.equal(s.userName, 'Deepthi');
+  assert.equal(s.notices.length, 1);
+  assert.equal(s.reports.length, 1);
+  assert.ok(s.tombstones.some((t) => t.collection === 'chat' && t.id === 'c1'));
+  // merge with the pre-clear device: messages stay cleared
+  assert.equal(sync.mergeStates(s, other).chat.length, 0);
+  assert.equal(store.clearChat(), 0); // already empty: no-op
+  const app = fs2.readFileSync('src/App.tsx', 'utf8');
+  assert.match(app, /aria-label="Clear chat"/);
+  assert.match(app, /Clear chat\?/); // confirm sheet
+  assert.match(app, /clearChat\(\); setConfirmClear\(false\)/);
+});
+
+check('chat: daily fresh start (IST), old history pruned on load/merge', () => {
+  // IST date boundary: 20:00 UTC is already next day in IST
+  assert.equal(store.istDateStr('2026-12-31T20:00:00.000Z'), '2027-01-01');
+  assert.equal(store.istDateStr('2026-12-31T18:29:00.000Z'), '2026-12-31');
+  const now = Date.now();
+  const old = new Date(now - 26 * 3600e3).toISOString(); // definitely yesterday IST or earlier
+  const fresh = new Date(now).toISOString();
+  const pruned = store.pruneChatToToday([
+    { id: 'o1', role: 'user', text: 'old', at: old },
+    { id: 'n1', role: 'bot', text: 'today', at: fresh },
+  ], new Date(now));
+  assert.deepEqual(pruned.map((m) => m.id), ['n1']);
+  // normalizeState (load + sync merge path) prunes, but name is learned first
+  store.__resetStore();
+  const st = store.normalizeState({ ...store.emptyState(), chat: [
+    { id: 'o2', role: 'user', text: 'na peru Deepthi', at: old },
+    { id: 'n2', role: 'user', text: 'hi', at: fresh },
+  ], notices: [{ id: 'n9', date: '2020-01-01', topic: 'T', body: 'B', createdAt: old }],
+     reports: [{ id: 'r9', date: '2020-01-01', body: 'old report' }] });
+  assert.deepEqual(st.chat.map((m) => m.id), ['n2']);
+  assert.equal(st.userName, 'Deepthi'); // learned before pruning
+  assert.equal(st.notices.length, 1); // notices/reports untouched
+  assert.equal(st.reports.length, 1);
+  // rollover while app stays open
+  store.__resetStore(); store.getState();
+  store.update((d) => { d.chat.push({ id: 'c9', role: 'user', text: 'hi', at: fresh }); });
+  assert.equal(store.pruneChatForNewDay(new Date(now)), 0); // same day: keep
+  assert.equal(store.pruneChatForNewDay(new Date(now + 2 * 86400e3)), 1); // new day: clear
+  assert.equal(store.getState().chat.length, 0);
+  assert.ok(store.getState().tombstones.some((t) => t.collection === 'chat' && t.id === 'c9'));
+  // bot command also clears
+  store.update((d) => { d.chat.push({ id: 'c10', role: 'user', text: 'clear chat', at: fresh }); });
+  const r = bot.handleLocally('clear chat');
+  assert.match(r.reply, /Chat cleared/);
+  assert.equal(store.getState().chat.length, 0);
 });
 
 console.log(`\nAll ${passed} checks passed.`);

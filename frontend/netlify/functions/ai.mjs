@@ -5,6 +5,7 @@
 // Images arrive as base64 in the request body, are forwarded to Gemini for
 // that one reply, and are never stored server-side.
 import {
+  getSessionCookieToken,
   isServerAuthConfigured,
   jsonRes,
   verifySessionFromRequestAsync
@@ -94,39 +95,54 @@ async function callGemini(model, apiKey, system, contents, image) {
 }
 
 export default async (req) => {
-  if (req.method !== 'POST') return jsonRes(405, { error: 'method_not_allowed' });
+  if (req.method !== 'POST') {
+    return jsonRes(405, { error: 'method_not_allowed', code: 'method_not_allowed' });
+  }
 
   const user = await verifySessionFromRequestAsync(req);
   if (!user) {
     // Standalone Browser-Vault mode: no server auth configured yet (neither
     // env vars nor the one-time stored setup), so there is no session cookie
     // to verify. Allow same-origin browser requests only until setup exists.
+    // Once server auth exists this stays CLOSED: an Origin header is
+    // spoofable by non-browser clients, so same-origin alone must never
+    // unlock the Gemini key (quota abuse). The reason field tells the
+    // client whether the cookie was missing entirely (different browser /
+    // cookie not stored) or present but invalid/expired.
     const serverAuthConfigured = await isServerAuthConfigured();
     const origin = req.headers.get('origin') || req.headers.get('referer') || '';
     let sameOrigin = false;
     try { sameOrigin = new URL(origin).host === new URL(req.url).host; } catch {}
-    if (serverAuthConfigured || !sameOrigin) return jsonRes(401, { error: 'unauthorized' });
+    if (serverAuthConfigured || !sameOrigin) {
+      const hasCookie = Boolean(getSessionCookieToken(req.headers.get('cookie') || ''));
+      return jsonRes(401, {
+        error: 'unauthorized',
+        code: 'unauthorized',
+        reason: hasCookie ? 'invalid_or_expired_session' : 'missing_session_cookie',
+        serverConfigured: serverAuthConfigured,
+      });
+    }
   }
 
   const apiKey = process.env.GEMINI_API_KEY || process.env.GOOGLE_API_KEY;
-  if (!apiKey) return jsonRes(503, { error: 'no_api_key' });
+  if (!apiKey) return jsonRes(503, { error: 'no_api_key', code: 'no_api_key' });
 
   let body;
   try {
     body = await req.json();
   } catch {
-    return jsonRes(400, { error: 'bad_json' });
+    return jsonRes(400, { error: 'bad_json', code: 'bad_json' });
   }
 
   const system = String(body.system || '').slice(0, 12000);
   const message = String(body.message || '').slice(0, 14000);
   const history = Array.isArray(body.history) ? body.history.slice(-12) : [];
-  if (!message.trim()) return jsonRes(400, { error: 'empty_message' });
+  if (!message.trim()) return jsonRes(400, { error: 'empty_message', code: 'empty_message' });
 
   let image = null;
   if (body.image) {
     const err = validateImage(body.image);
-    if (err) return jsonRes(err === 'image_too_large' ? 413 : 400, { error: err });
+    if (err) return jsonRes(err === 'image_too_large' ? 413 : 400, { error: err, code: err });
     image = { base64: body.image.base64, mime: body.image.mime };
   }
 
@@ -135,7 +151,10 @@ export default async (req) => {
 
   try {
     let lastStatus = 0;
+    let lastEmpty = false;
+    const modelsTried = [];
     for (const model of models) {
+      modelsTried.push(model);
       let r = await callGemini(model, apiKey, system, contents, image);
       if (!r.ok && r.status === 400 && contents.length > 1) {
         // History shape rejected for any reason: retry once, message only.
@@ -144,12 +163,14 @@ export default async (req) => {
       }
       if (r.ok) return jsonRes(200, { reply: r.text, model: r.model });
       lastStatus = r.status;
+      lastEmpty = Boolean(r.empty);
       // Only a missing/unavailable model is worth trying the next one;
       // auth/quota errors would fail identically on every model.
       if (r.status !== 404 && r.status !== 400 && !r.empty) break;
     }
-    return jsonRes(502, { error: 'gemini_error', status: lastStatus });
+    const code = lastEmpty && !lastStatus ? 'gemini_empty' : 'gemini_error';
+    return jsonRes(502, { error: code, code, status: lastStatus, modelsTried });
   } catch (err) {
-    return jsonRes(502, { error: 'gemini_unreachable' });
+    return jsonRes(502, { error: 'gemini_unreachable', code: 'gemini_unreachable' });
   }
 };

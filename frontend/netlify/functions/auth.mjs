@@ -138,9 +138,13 @@ function jsonResponse(status, payload, extraHeaders = {}) {
 function sessionCookie(config, env, maxAgeSec) {
   const expSec = Math.floor(Date.now() / 1000) + maxAgeSec;
   const token = signSessionToken(config.username, expSec, getSessionSigningSecret(config, env));
+  // Path=/ so /.netlify/functions/ai sees it; SameSite=Lax is sent on
+  // same-site fetch POSTs; Expires alongside Max-Age because some
+  // in-app WKWebView versions mishandle Max-Age-only cookies and drop
+  // the session, which then breaks the AI function with a 401.
   return `${SESSION_COOKIE_NAME}=${encodeURIComponent(
     token
-  )}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
+  )}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}; Expires=${new Date(expSec * 1000).toUTCString()}`;
 }
 
 const REMEMBER_MAX_AGE_SEC = 30 * 24 * 60 * 60;

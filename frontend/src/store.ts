@@ -268,6 +268,26 @@ export function normalizeChatMessages(raw: unknown, fallbackMs = Date.now()): Ch
     });
 }
 
+/** Calendar date (YYYY-MM-DD) in Asia/Kolkata for a timestamp. Chat
+ *  restarts fresh every IST day, whatever timezone the device is in. */
+export function istDateStr(input: Date | number | string = new Date()): string {
+  const d = input instanceof Date ? input : new Date(input);
+  const parts = new Intl.DateTimeFormat('en-CA', {
+    timeZone: 'Asia/Kolkata', year: 'numeric', month: '2-digit', day: '2-digit',
+  }).formatToParts(d);
+  const get = (t: string) => parts.find((p) => p.type === t)?.value || '';
+  return `${get('year')}-${get('month')}-${get('day')}`;
+}
+
+/** Keep only today's (IST) chat messages. Future-dated messages (clock
+ *  skew on another device) are kept; anything older is dropped so every
+ *  new day starts with a fresh chat. Memories, notices and reports are
+ *  separate collections and are never touched by this. */
+export function pruneChatToToday(chat: ChatMessage[], now = new Date()): ChatMessage[] {
+  const today = istDateStr(now);
+  return chat.filter((m) => istDateStr(m.at) >= today);
+}
+
 export interface Memory {
   id: string;
   title: string;
@@ -507,10 +527,14 @@ export function normalizeState(s: HallState): HallState {
   s.chat = normalizeChatMessages(s.chat);
   // Name taught in migrated chat (e.g. "deepthi, nithinuu kaadhu") is
   // remembered — unless it was deliberately cleared later (stamped).
+  // Learned BEFORE the daily prune so an old chat can still teach it.
   if (!s.userName && !s.userNameUpdatedAt) {
     const learned = learnUserNameFromChat(s.chat);
     if (learned) s.userName = learned;
   }
+  // Daily fresh start: yesterday's (IST) chat never carries over, on
+  // load or via sync merge (merge ends in normalizeState too).
+  s.chat = pruneChatToToday(s.chat);
   const byCode = new Map(existing.map((x) => [x.code, x]));
   s.seats = emptySeats(ac, nonAc).map((fresh) => {
     const old = byCode.get(fresh.code);
@@ -535,6 +559,7 @@ export function getState(): HallState {
       const parsed = JSON.parse(raw) as HallState;
       if (parsed && parsed.version === 3 && Array.isArray(parsed.seats) && parsed.seats.length > 0) {
         state = normalizeStateGenders({ ...emptyState(), ...parsed });
+        persist(); // daily chat prune (and any repair) sticks in storage
         return state;
       }
     }
@@ -738,6 +763,47 @@ export function resetAllData(): number {
     d.chat = []; d.memories = []; d.waitlist = []; d.expenses = [];
     d.reports = []; d.activity = []; d.userName = null;
     logActivity(d, 'Full data reset: all records cleared (settings kept)');
+  });
+  return removed;
+}
+
+/**
+ * Clear the chat only: every message is tombstoned so synced devices
+ * clear too and cannot resurrect it. Memories, the learned user name,
+ * notices, reports and all hall data are kept. Returns messages removed.
+ */
+export function clearChat(): number {
+  const removed = getState().chat.length;
+  if (!removed) return 0;
+  update((d) => {
+    const now = new Date().toISOString();
+    d.tombstones = d.tombstones || [];
+    for (const m of d.chat) {
+      if (!d.tombstones.some((x) => x.collection === 'chat' && x.id === m.id))
+        d.tombstones.push({ collection: 'chat', id: m.id, at: now });
+    }
+    d.chat = [];
+  });
+  return removed;
+}
+
+/** Daily rollover while the app stays open past IST midnight: drop
+ *  messages that are no longer today's (tombstoned, like clearChat).
+ *  Returns messages removed; 0 when still the same day. */
+export function pruneChatForNewDay(now = new Date()): number {
+  const kept = pruneChatToToday(getState().chat, now);
+  const removed = getState().chat.length - kept.length;
+  if (!removed) return 0;
+  const keptIds = new Set(kept.map((m) => m.id));
+  update((d) => {
+    const at = new Date().toISOString();
+    d.tombstones = d.tombstones || [];
+    for (const m of d.chat) {
+      if (!keptIds.has(m.id) &&
+          !d.tombstones.some((x) => x.collection === 'chat' && x.id === m.id))
+        d.tombstones.push({ collection: 'chat', id: m.id, at });
+    }
+    d.chat = d.chat.filter((m) => keptIds.has(m.id));
   });
   return removed;
 }

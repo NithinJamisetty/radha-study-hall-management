@@ -12,7 +12,7 @@
  *    if that is unavailable, deepuu says so honestly.
  */
 import {
-  Gender, HallState, Shift, addDays, buildTodayReport, changeCapacity, deriveStats, findSeat,
+  Gender, HallState, Shift, addDays, buildTodayReport, changeCapacity, clearChat, deriveStats, findSeat,
   findStudentSeat, getState, logActivity, planCapacityChange, resetAllData, resetSeating,
   extractUserName, todayStr, uid, update,
 } from './store.ts';
@@ -173,6 +173,13 @@ export function handleLocally(rawText: string): BotReply | null {
       changed: false,
     };
   }
+  // Acknowledgements: never send "okay" to the AI brain.
+  if (/^(ok|okay|okk|okayy|sare|sari|hmm+|mm+|avunu|yes|yeah|alright|fine)(\s+deepu+)?[.! ]*$/.test(lower)) {
+    return {
+      reply: `Okay${name(s)} 😊 I am here. ${st.totalStudents} students enrolled, ${st.empty} seats empty — ask me anything about the hall, or tell me an update to record.`,
+      changed: false,
+    };
+  }
   if (/^(thanks|thank you|dhanyavadalu|super|great|nice|good job)\b/.test(lower) && text.length < 60) {
     return { reply: `Anytime${name(s)} 😊 I am here whenever you need the hall checked or updated.`, changed: false };
   }
@@ -181,6 +188,17 @@ export function handleLocally(rawText: string): BotReply | null {
   }
   if (/^(good morning|good afternoon|good evening)\b/.test(lower) && text.length < 60) {
     return { reply: `Hello${name(s)} 👋 ${st.totalStudents} students enrolled and ${st.empty} seats empty right now. What shall we check first?`, changed: false };
+  }
+
+  // Clear chat (also the Clear button): messages only, memories kept.
+  if (/^(clear|delete|erase) (the )?chat[.! ]*$/.test(lower) || /^chat clear( chey)?[.! ]*$/.test(lower)) {
+    const removed = clearChat();
+    return {
+      reply: removed
+        ? `Chat cleared${name(s)} 🧹 Fresh start — I still remember your name and everything you taught me.`
+        : `Chat is already empty${name(s)} 😊`,
+      changed: removed > 0,
+    };
   }
 
   // Excel bulk upload help
@@ -511,6 +529,31 @@ function systemPrompt(s: HallState): string {
   ].filter(Boolean).join('\n');
 }
 
+/** Human-readable cause for an AI failure code, so the next failure
+ *  tells us WHY (missing session vs no key vs Gemini quota/error)
+ *  instead of a generic "could not reach my AI brain". */
+export function describeAiError(code: string, status?: number): string {
+  switch (code) {
+    case 'unauthorized':
+      return 'my AI brain needs your signed-in session, and this browser did not send it. Please lock and unlock the app once in this same browser, then try again';
+    case 'no_api_key':
+      return 'my AI brain is not set up on the server yet (the Gemini key is missing in Netlify settings)';
+    case 'gemini_error':
+      return status === 429
+        ? 'my AI brain hit its free usage limit for now (Gemini quota). Please try again after some time'
+        : `the AI service returned an error${status ? ` (${status})` : ''}. Please try again in a moment`;
+    case 'gemini_empty':
+      return 'the AI service replied empty that time. Please ask again';
+    case 'gemini_unreachable':
+    case 'network_error':
+      return 'I could not reach the AI service — please check the internet and try again';
+    case 'timeout':
+      return 'the AI service took too long to reply. Please try again';
+    default:
+      return 'I could not reach my AI brain for that one. Please try again in a moment';
+  }
+}
+
 /** Full chat entry: local first, Gemini for the rest, honest fallback. */
 export async function chat(rawText: string, attachment?: ChatAttachment): Promise<BotReply> {
   const hasAttachment = Boolean(attachment?.image || attachment?.dataContext);
@@ -529,9 +572,12 @@ export async function chat(rawText: string, attachment?: ChatAttachment): Promis
   const message = attachment?.dataContext
     ? `${question}\n\n--- Attached data (${attachment.fileName}) ---\n${attachment.dataContext}`
     : question;
+  let aiErrorCode = 'network_error';
+  let aiErrorStatus: number | undefined;
+  let aiErrorReason = '';
+  const controller = new AbortController();
+  const timeout = setTimeout(() => controller.abort(), 30000);
   try {
-    const controller = new AbortController();
-    const timeout = setTimeout(() => controller.abort(), 30000);
     const res = await fetch('/.netlify/functions/ai', {
       method: 'POST',
       headers: { 'Content-Type': 'application/json' },
@@ -546,27 +592,39 @@ export async function chat(rawText: string, attachment?: ChatAttachment): Promis
       }),
       signal: controller.signal,
     });
+    const data = await res.json().catch(() => null);
+    if (res.ok && data?.reply?.trim()) return { reply: clean(data.reply), changed: false };
+    aiErrorCode = res.ok
+      ? 'gemini_empty'
+      : (typeof data?.code === 'string' && data.code) ||
+        (typeof data?.error === 'string' && data.error) ||
+        `http_${res.status}`;
+    aiErrorStatus = typeof data?.status === 'number' ? data.status : res.status;
+    aiErrorReason = typeof data?.reason === 'string' ? data.reason : '';
+  } catch (err: any) {
+    aiErrorCode = err?.name === 'AbortError' ? 'timeout' : 'network_error';
+  } finally {
     clearTimeout(timeout);
-    if (res.ok) {
-      const data = await res.json();
-      if (data.reply?.trim()) return { reply: clean(data.reply), changed: false };
-    }
-  } catch { /* fall through */ }
+  }
+  // Short diagnostic in the console + a cause-specific fallback below,
+  // so the next failure says exactly which path broke.
+  console.warn('[deepuu ai]', aiErrorCode, aiErrorStatus ?? '', aiErrorReason);
+  const cause = describeAiError(aiErrorCode, aiErrorStatus);
 
   if (attachment?.image) {
     return {
-      reply: `I received your picture${name(s)}, but reading images needs my AI brain, and I could not reach it just now 🙈 Please check the internet and try again in a moment — I will read it properly then. Nothing was changed.`,
+      reply: `I received your picture${name(s)}, but reading images needs my AI brain, and ${cause} 🙈 Nothing was changed. (${aiErrorCode})`,
       changed: false,
     };
   }
   if (attachment?.dataContext) {
     return {
-      reply: `I received ${attachment.fileName}${name(s)} and parsed it, but my AI brain is unreachable right now, so I cannot summarise it yet 🙈 Try again in a moment. If it is seating data, you can still use the import preview button below — nothing changes until you confirm.`,
+      reply: `I received ${attachment.fileName}${name(s)} and parsed it, but ${cause}, so I cannot summarise it yet 🙈 If it is seating data, you can still use the import preview button below — nothing changes until you confirm. (${aiErrorCode})`,
       changed: false,
     };
   }
   return {
-    reply: `I am here${name(s)} 😊 I could not reach my AI brain for that one, but I can still help from live hall data: ${st.totalStudents} students enrolled, ${st.empty} seats empty, ${inr(st.todayFees.total)} collected today. Ask me about members, seats, fees or attendance, or tell me an admission, fee or repair update and I will record it.`,
+    reply: `I am here${name(s)} 😊 For that one, ${cause}. I can still help from live hall data: ${st.totalStudents} students enrolled, ${st.empty} seats empty, ${inr(st.todayFees.total)} collected today. Ask me about members, seats, fees or attendance, or tell me an admission, fee or repair update and I will record it. (${aiErrorCode})`,
     changed: false,
   };
 }
