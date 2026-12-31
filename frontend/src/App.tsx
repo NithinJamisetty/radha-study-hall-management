@@ -51,13 +51,12 @@ function useKeyboardViewport() {
     const update = () => {
       const height = clampVisualViewportHeight(vv ? vv.height : null, window.innerHeight);
       document.documentElement.style.setProperty('--vvh', `${height}px`);
-      document.documentElement.style.setProperty('--vv-offset-top', `${vv ? vv.offsetTop : 0}px`);
       const shrunk = vv ? window.innerHeight - vv.height > 150 : false;
       document.body.classList.toggle('keyboard-open', mobile() && (focused || shrunk));
-      // iOS pans the visual viewport up to reveal the focused composer,
-      // shoving the whole chat screen up. On the chat tab the layout is
-      // already sized to the visual viewport (--vvh + --vv-offset-top
-      // transform in CSS), so pin the document scroll back to the top.
+      // Height-only keyboard sizing (--vvh): no transform compensation,
+      // which caused bubble ghosting/double-render on iOS during the
+      // keyboard transition. Pin document scroll so iOS pan cannot
+      // shove the chat screen up.
       if (mobile() && focused && document.body.classList.contains('chat-tab') && window.scrollY !== 0) {
         window.scrollTo(0, 0);
       }
@@ -1981,7 +1980,7 @@ function Chat({ s }: { s: HallState }) {
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-2 min-h-0 rounded-[18px] lg:rounded-[26px] px-2 lg:px-4 pt-2 lg:pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-3 min-h-0 rounded-[18px] lg:rounded-[26px] px-2 lg:px-4 pt-3 lg:pt-3 scroll-pt-3 scroll-pb-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
         {s.chat.length === 0 && (
           <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
@@ -2112,7 +2111,7 @@ function Chat({ s }: { s: HallState }) {
           </button>
         </div>
       )}
-      <form className="chat-composer flex gap-2 sm:gap-2.5 shrink-0" onSubmit={(e) => { e.preventDefault(); void send(); }}>
+      <div className="chat-composer flex gap-2 sm:gap-2.5 shrink-0">
         <input ref={fileRef} type="file" className="hidden"
           accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
           onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
@@ -2121,18 +2120,20 @@ function Chat({ s }: { s: HallState }) {
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
           <Paperclip className={`w-5 h-5 ${reading ? 'animate-pulse' : ''}`} />
         </button>
-        <input className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
+        <input type="text" name="deepuu-message" autoComplete="off" autoCorrect="on" autoCapitalize="sentences" spellCheck enterKeyHint="send"
+          className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
           placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
           value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu"
+          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
           onFocus={() => {
             window.setTimeout(() => scrollToLatest('auto'), 300);
             window.setTimeout(() => scrollToLatest('auto'), 650);
           }} />
-        <button className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
+        <button type="button" onClick={() => void send()} className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
           <Send className="w-5 h-5" />
         </button>
-      </form>
+      </div>
       {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
     </div>
   );

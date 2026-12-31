@@ -519,6 +519,10 @@ body.keyboard-open .chat-chips { display: none !important; }
 /* While typing on the chat tab the app header goes too — every pixel
    belongs to the messages + composer above the keyboard. */
 body.keyboard-open.chat-tab .mobile-app-header { display: none !important; }
+/* No transform animations while the keyboard animates: they repaint as
+   ghosted/double bubble text on iOS. */
+body.keyboard-open .msg-in-l, body.keyboard-open .msg-in-r,
+body.keyboard-open .page-enter { animation: none !important; }
 
 /* Chat tab: NO position:fixed body lock — on iOS Safari that breaks with
    the keyboard (blank screen, composer stuck at the top). The chat
@@ -562,12 +566,15 @@ body.keyboard-open.chat-tab .mobile-app-header { display: none !important; }
 @media (max-width: 1023px) {
   body.keyboard-open.chat-tab .chat-page {
     /* Header hidden while typing, so chat owns the full visual viewport.
-       iOS may also pan the visual viewport (offsetTop > 0) to reveal the
-       composer — translating by that offset keeps the composer docked
-       directly above the keyboard instead of the screen jumping up. */
+       Height-only sizing: NO transform compensation — translating the
+       whole chat by visualViewport.offsetTop caused bubble ghosting /
+       double-render during the iOS keyboard transition. Document scroll
+       is pinned in App.tsx instead. Composer docks directly above the
+       keyboard with only a small gap; top padding keeps the first
+       visible message clear of the status bar / hidden header. */
     height: max(320px, min(100dvh, var(--vvh, 100dvh)));
-    padding-bottom: 8px;
-    transform: translateY(var(--vv-offset-top, 0px));
+    padding-top: calc(env(safe-area-inset-top) + 8px);
+    padding-bottom: 6px;
   }
 }
 .chat-page > .page-enter { flex: 1; min-height: 0; display: flex; flex-direction: column; }

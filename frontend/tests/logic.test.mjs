@@ -1320,13 +1320,21 @@ check('data attachment: csv context + seating import detection', () => {
     // nav + chips hide while typing, composer padding collapses to keyboard
     assert.match(css, /body\.keyboard-open \.mobile-bottom-nav \{ display: none !important; \}/);
     assert.match(css, /body\.keyboard-open \.chat-chips \{ display: none !important; \}/);
-    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?padding-bottom: 8px;/);
-    // typing: app header hides, chat owns full visual viewport, iOS
-    // visual-viewport pan is compensated so composer docks above keyboard
+    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?padding-bottom: 6px;/); // composer docks directly above keyboard
+    // typing: app header hides, chat owns full visual viewport,
+    // height-only sizing (transform caused bubble ghosting on iOS)
     assert.match(css, /body\.keyboard-open\.chat-tab \.mobile-app-header \{ display: none !important; \}/);
     assert.match(app, /mobile-app-header lg:hidden sticky/);
-    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?height: max\(320px, min\(100dvh, var\(--vvh, 100dvh\)\)\);[\s\S]*?transform: translateY\(var\(--vv-offset-top, 0px\)\);/);
-    assert.match(app, /setProperty\('--vv-offset-top'/);
+    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?height: max\(320px, min\(100dvh, var\(--vvh, 100dvh\)\)\);[\s\S]*?padding-top: calc\(env\(safe-area-inset-top\) \+ 8px\);/);
+    assert.doesNotMatch(css, /--vv-offset-top/); // no transform compensation (ghosting)
+    assert.doesNotMatch(app, /--vv-offset-top/);
+    assert.match(css, /body\.keyboard-open \.msg-in-l[\s\S]*?animation: none !important;/); // no ghosting animations while typing
+    // composer is NOT a <form>: iOS shows prev/next/done accessory bar for
+    // multi-field forms; single text input with enterkeyhint instead
+    assert.doesNotMatch(app, /<form className="chat-composer/);
+    assert.match(app, /enterKeyHint="send"/);
+    assert.match(app, /autoComplete="off" autoCorrect="on" autoCapitalize="sentences"/);
+    assert.match(app, /onKeyDown=\{\(e\) => \{ if \(e\.key === 'Enter'/);
     assert.match(app, /classList\.contains\('chat-tab'\)[\s\S]{0,120}window\.scrollTo\(0, 0\)/); // pin document, no shove-up
     assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; overflow: hidden; \}/);
     assert.match(css, /body\.chat-tab #root \{ height: 100dvh; overflow: hidden; \}/);
