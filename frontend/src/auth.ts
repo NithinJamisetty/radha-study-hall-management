@@ -8,14 +8,16 @@
  * (getAuthStatus / getSetupInfo / completeSetup / login / logout) is what the
  * UI uses.
  *
- * The Browser WebCrypto vault below (radha_vault_cfg_v1) is the original
- * per-browser setup. It still works as the offline fallback, and a browser
- * that already has it migrates it to the server automatically on next login,
- * keeping the same password and Authenticator entry.
+ * The server status is authoritative. A reset/unconfigured server always
+ * means first-time setup, even if this browser still has an old local vault:
+ * that stale vault/session is cleared and is never migrated back. The old
+ * Browser WebCrypto vault is only an offline unlock fallback when the server
+ * cannot be reached and a completed local vault already exists.
  */
 
 const VAULT_STORAGE_KEY = 'radha_vault_cfg_v1';
 const VAULT_SESSION_KEY = 'radha_vault_session_v1';
+const PENDING_SETUP_SECRET_KEY = 'radha_pending_setup_secret_v1';
 const BASE32_ALPHABET = 'ABCDEFGHIJKLMNOPQRSTUVWXYZ234567';
 
 interface LocalVaultConfig {
@@ -140,21 +142,11 @@ function getOrCreateLocalVault(): LocalVaultConfig {
 }
 
 export function getStandaloneAuthStatus() {
-  const cfg = getOrCreateLocalVault();
-  const sessRaw = sessionStorage.getItem(VAULT_SESSION_KEY) || localStorage.getItem(VAULT_SESSION_KEY);
-  let authenticated = false;
-  if (cfg.setupCompleted && sessRaw) {
-    try {
-      const parsed = JSON.parse(sessRaw);
-      authenticated = Boolean(parsed?.exp && Date.now() < parsed.exp);
-    } catch {
-      authenticated = false;
-    }
-  }
+  const local = peekLocalVault();
   return {
-    authenticated,
-    setupRequired: !cfg.setupCompleted,
-    username: cfg.username,
+    authenticated: local.setupCompleted && local.sessionValid,
+    setupRequired: !local.setupCompleted,
+    username: local.username,
     totpEnabled: true
   };
 }
@@ -219,11 +211,14 @@ export function resetStandaloneVault() {
   localStorage.removeItem(VAULT_STORAGE_KEY);
   localStorage.removeItem(VAULT_SESSION_KEY);
   sessionStorage.removeItem(VAULT_SESSION_KEY);
+  localStorage.removeItem(PENDING_SETUP_SECRET_KEY);
+  sessionStorage.removeItem(PENDING_SETUP_SECRET_KEY);
 }
 
 export async function loginStandalone(password: string, totpCode: string, rememberMe: boolean) {
-  const cfg = getOrCreateLocalVault();
-  if (!cfg.setupCompleted) throw new Error('First-time setup required.');
+  const local = peekLocalVault();
+  const cfg = local.config;
+  if (!cfg || !local.setupCompleted) throw new Error('First-time setup required.');
 
   const salt = b64ToBytes(cfg.passwordSaltB64);
   const hash = await derivePbkdf2(password, salt);
@@ -253,7 +248,8 @@ export function logoutStandalone() {
 
 // ---------------------------------------------------------------------------
 // Server-backed auth API (one fixed setup across browsers).
-// The local vault above remains the offline fallback + migration source.
+// The local vault above is never migrated to the server; it is only an
+// offline unlock fallback when the server is unreachable.
 // ---------------------------------------------------------------------------
 
 export interface AuthStatus {
@@ -262,6 +258,8 @@ export interface AuthStatus {
   username: string;
   totpEnabled: boolean;
   source: 'server' | 'local';
+  /** True only when server status could not be reached and local fallback is in use. */
+  offline?: boolean;
 }
 
 interface ServerAuthStatus {
@@ -317,6 +315,60 @@ function peekLocalVault(): LocalVaultPeek {
   };
 }
 
+
+function clearLocalVaultAndSession() {
+  localStorage.removeItem(VAULT_STORAGE_KEY);
+  localStorage.removeItem(VAULT_SESSION_KEY);
+  sessionStorage.removeItem(VAULT_SESSION_KEY);
+}
+
+function clearPendingSetupSecret() {
+  localStorage.removeItem(PENDING_SETUP_SECRET_KEY);
+  sessionStorage.removeItem(PENDING_SETUP_SECRET_KEY);
+}
+
+// Once the server is configured, a legacy local vault must not become a
+// second credential. Preserve only a marker from a previous server login so
+// the UI can remain unlocked during a later outage.
+function clearLocalVaultForServer(local: LocalVaultPeek) {
+  localStorage.removeItem(VAULT_STORAGE_KEY);
+  clearPendingSetupSecret();
+  if (!local.serverSessionValid) {
+    localStorage.removeItem(VAULT_SESSION_KEY);
+    sessionStorage.removeItem(VAULT_SESSION_KEY);
+  }
+}
+
+function peekPendingSetupSecret(): string | null {
+  try {
+    const raw =
+      localStorage.getItem(PENDING_SETUP_SECRET_KEY) ||
+      sessionStorage.getItem(PENDING_SETUP_SECRET_KEY);
+    const clean = String(raw || '').trim().toUpperCase().replace(/[^A-Z2-7]/g, '');
+    return clean.length >= 16 ? clean : null;
+  } catch {
+    return null;
+  }
+}
+
+function getOrCreatePendingSetupSecret(): string {
+  const existing = peekPendingSetupSecret();
+  if (existing) return existing;
+  const secret = encodeBase32(crypto.getRandomValues(new Uint8Array(20)));
+  localStorage.setItem(PENDING_SETUP_SECRET_KEY, secret);
+  return secret;
+}
+
+function setupInfoForSecret(manualKey: string) {
+  const issuer = encodeURIComponent('Radha Study Hall');
+  const account = encodeURIComponent('deepu');
+  return {
+    username: 'deepu',
+    manualKey,
+    otpauthUri: `otpauth://totp/${issuer}:${account}?secret=${manualKey}&issuer=${issuer}&algorithm=SHA1&digits=6&period=30`
+  };
+}
+
 async function apiFetch(path: string, init: RequestInit, timeoutMs: number): Promise<Response> {
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeoutMs);
@@ -360,10 +412,14 @@ function localAuthStatus(local: LocalVaultPeek): AuthStatus {
     local.sessionValid && (local.setupCompleted || local.serverSessionValid);
   return {
     authenticated,
-    setupRequired: !local.setupCompleted && !authenticated,
+    // Never invent a new Authenticator setup merely because the server is
+    // unreachable. Without an existing local vault, the user must reconnect
+    // so the server can say whether setup or unlock is required.
+    setupRequired: false,
     username: local.username,
     totpEnabled: true,
-    source: 'local'
+    source: 'local',
+    offline: true
   };
 }
 
@@ -371,37 +427,34 @@ export async function getAuthStatus(): Promise<AuthStatus> {
   const server = await fetchServerStatus();
   const local = peekLocalVault();
 
-  if (server?.serverConfigured) {
-    // Setup already done once on the server: this browser only signs in.
-    return {
-      authenticated: server.authenticated,
-      setupRequired: false,
-      username: server.username,
-      totpEnabled: server.totpEnabled,
-      source: 'server'
-    };
-  }
-  if (server && !server.serverConfigured) {
-    if (local.setupCompleted) {
-      // This browser has the original setup; it migrates to the server on
-      // next login, so no new Authenticator setup is shown here either.
-      return {
-        authenticated: local.sessionValid,
-        setupRequired: false,
-        username: local.username,
-        totpEnabled: true,
-        source: 'local'
-      };
-    }
+  if (server?.setupRequired) {
+    // A server reset wins over every stale browser credential. Always show
+    // first-time setup; never unlock locally or migrate the old vault back.
+    clearLocalVaultAndSession();
     return {
       authenticated: false,
       setupRequired: true,
       username: server.username,
       totpEnabled: server.totpEnabled,
-      source: 'server'
+      source: 'server',
+      offline: false
     };
   }
-  // Server unreachable: fall back to whatever this browser already has.
+  if (server) {
+    // Configured on the server: unlock only, on every device. Remove any
+    // legacy local credential so it cannot become a different Authenticator.
+    clearLocalVaultForServer(local);
+    return {
+      authenticated: server.authenticated,
+      setupRequired: false,
+      username: server.username,
+      totpEnabled: server.totpEnabled,
+      source: 'server',
+      offline: false
+    };
+  }
+  // Server unreachable: clearly-labelled local fallback, and only from an
+  // already-completed local vault or a previous server-session marker.
   return localAuthStatus(local);
 }
 
@@ -410,17 +463,22 @@ export async function getSetupInfo(): Promise<{
   manualKey: string;
   otpauthUri: string;
 } | null> {
-  const local = peekLocalVault();
-  if (local.setupCompleted) return null;
   const server = await fetchServerStatus();
-  if (server?.serverConfigured) return null;
-  // Truly first setup (or offline with nothing set up): local secret/QR,
-  // exactly as before. completeSetup then saves it to the server.
-  return getStandaloneSetupInfo();
+  const local = peekLocalVault();
+  if (!server) return null; // Do not create a secret while server state is unknown.
+  if (!server.setupRequired) {
+    clearLocalVaultForServer(local);
+    return null;
+  }
+  // Fresh server setup: discard stale credentials, then use a pending secret
+  // kept separately from the old vault so switching to Authenticator and
+  // returning (or reloading) does not change the key being linked.
+  clearLocalVaultAndSession();
+  return setupInfoForSecret(getOrCreatePendingSetupSecret());
 }
 
 async function postSetupToServer(
-  cfg: LocalVaultConfig,
+  cfg: Pick<LocalVaultConfig, 'username' | 'passwordSaltB64' | 'passwordHashB64' | 'totpSecret'>,
   totpCode: string,
   rememberMe?: boolean
 ): Promise<Response> {
@@ -442,41 +500,11 @@ async function postSetupToServer(
   );
 }
 
-export async function completeSetup(password: string, code: string): Promise<void> {
-  if (peekLocalVault().setupCompleted) {
-    throw new Error(
-      'Setup is already completed on this device. Sign in with your password and Google Authenticator code.'
-    );
-  }
-  // Local first (verifies the Authenticator code, works offline), then save
-  // the same config to the server so every other browser reuses it.
-  await completeStandaloneSetup(password, code);
-  const cfg = peekLocalVault().config;
-  if (!cfg) return;
-
-  let res: Response;
-  try {
-    res = await postSetupToServer(cfg, code);
-  } catch {
-    // Offline: keep the local setup; it migrates on a later login.
-    return;
-  }
-  if (res.status === 403) {
-    // Another browser already finished the one fixed setup. Drop the vault
-    // just created here so the next open shows sign-in, not setup again.
-    resetStandaloneVault();
-    throw new Error(
-      'Setup is already completed. Sign in with your existing password and Google Authenticator code.'
-    );
-  }
-  // Any other server hiccup: keep the local setup (user is unlocked here);
-  // migration on next login will save it to the server.
-}
-
 function setLocalSessionMarker(remember: boolean) {
   const maxAgeMs = remember ? 30 * 24 * 60 * 60 * 1000 : 12 * 60 * 60 * 1000;
   const sess = JSON.stringify({ exp: Date.now() + maxAgeMs, server: true });
   if (remember) {
+    sessionStorage.removeItem(VAULT_SESSION_KEY);
     localStorage.setItem(VAULT_SESSION_KEY, sess);
   } else {
     localStorage.removeItem(VAULT_SESSION_KEY);
@@ -484,11 +512,89 @@ function setLocalSessionMarker(remember: boolean) {
   }
 }
 
+export async function completeSetup(password: string, code: string): Promise<void> {
+  if (password.length < 8) throw new Error('Password must be at least 8 characters.');
+
+  const server = await fetchServerStatus();
+  if (!server) {
+    throw new Error(
+      'Could not reach the sign-in service. Setup needs a connection so the same password and Authenticator work on every device. Please reconnect and try again.'
+    );
+  }
+  if (!server.setupRequired) {
+    resetStandaloneVault();
+    throw new Error(
+      'Setup is already completed. Sign in with your existing password and Google Authenticator code.'
+    );
+  }
+
+  // Server reset/unconfigured is authoritative: old local credentials are
+  // discarded and never posted back as a silent migration.
+  clearLocalVaultAndSession();
+  const totpSecret = peekPendingSetupSecret();
+  if (!totpSecret) {
+    throw new Error('The setup key has expired. Please refresh the page and add the new key to Google Authenticator.');
+  }
+  const ok = await verifyTotpWebCrypto(totpSecret, code);
+  if (!ok) throw new Error('Invalid 6-digit Google Authenticator code.');
+
+  const salt = crypto.getRandomValues(new Uint8Array(16));
+  const passwordHashB64 = await derivePbkdf2(password, salt);
+  const cfg = {
+    username: 'admin',
+    passwordSaltB64: bytesToB64(salt),
+    passwordHashB64,
+    totpSecret
+  };
+
+  let res: Response;
+  try {
+    res = await postSetupToServer(cfg, code, true);
+  } catch {
+    // Keep only the pending key for a retry; do not create a local vault or
+    // session that could later compete with the server setup.
+    throw new Error(
+      'Could not reach the sign-in service. Setup was not saved; please reconnect and try again with the same Authenticator code.'
+    );
+  }
+  if (res.status === 403) {
+    // Another browser already finished the one fixed setup.
+    resetStandaloneVault();
+    throw new Error(
+      'Setup is already completed. Sign in with your existing password and Google Authenticator code.'
+    );
+  }
+  if (!res.ok) {
+    let message = 'Could not save the setup. Please try again.';
+    try {
+      const data = await res.json();
+      if (typeof data?.error === 'string' && data.error) message = data.error;
+    } catch {
+      // keep the clear fallback above
+    }
+    throw new Error(message);
+  }
+
+  // Success: no local vault/pending secret remains—only the server session
+  // marker (the real session cookie was set by the server response).
+  clearLocalVaultAndSession();
+  clearPendingSetupSecret();
+  setLocalSessionMarker(true);
+}
+
 export async function login(password: string, code: string, remember: boolean): Promise<void> {
   const server = await fetchServerStatus();
   const local = peekLocalVault();
 
-  if (server?.serverConfigured) {
+  if (server?.setupRequired) {
+    clearLocalVaultAndSession();
+    throw new Error(
+      'First-time setup is required. Please complete setup with Google Authenticator first.'
+    );
+  }
+
+  if (server) {
+    clearLocalVaultForServer(local);
     let res: Response;
     try {
       res = await apiFetch(
@@ -501,11 +607,6 @@ export async function login(password: string, code: string, remember: boolean): 
         8000
       );
     } catch {
-      // Connection dropped mid-login: local vault can still unlock offline.
-      if (local.setupCompleted) {
-        await loginStandalone(password, code, remember);
-        return;
-      }
       throw new Error('Could not reach the sign-in service. Check your connection and try again.');
     }
     if (res.ok) {
@@ -515,32 +616,22 @@ export async function login(password: string, code: string, remember: boolean): 
     if (res.status === 401) {
       throw new Error('Invalid password or Google Authenticator code.');
     }
-    throw new Error('Could not sign in right now. Please try again.');
-  }
-
-  if (server && !server.serverConfigured) {
-    if (!local.setupCompleted) {
+    if (res.status === 409) {
+      clearLocalVaultAndSession();
       throw new Error(
         'First-time setup is required. Please complete setup with Google Authenticator first.'
       );
     }
-    await loginStandalone(password, code, remember);
-    // One-time migration: save this browser's existing setup to the server
-    // (same password + Authenticator entry) so new browsers reuse it.
-    // Best-effort: 403/network just means it is already done or will retry
-    // on the next login.
-    const cfg = peekLocalVault().config;
-    if (cfg) {
-      try {
-        await postSetupToServer(cfg, code, remember);
-      } catch {
-        // ignore; local login already succeeded
-      }
-    }
-    return;
+    throw new Error('Could not sign in right now. Please try again.');
   }
 
-  // Server unreachable: local vault only.
+  // Server unreachable: local fallback only if a completed local vault
+  // already exists. No migration is attempted from this path.
+  if (!local.setupCompleted) {
+    throw new Error(
+      'Could not reach the sign-in service. Please reconnect so the server can confirm whether setup or unlock is required.'
+    );
+  }
   await loginStandalone(password, code, remember);
 }
 

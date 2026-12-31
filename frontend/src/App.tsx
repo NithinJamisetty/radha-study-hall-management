@@ -534,7 +534,9 @@ function Unlock({ status, hallName, onUnlocked }: {
             <p className="text-sm text-slate-600 mt-1">
               {setup
                 ? 'Set a password and link Google Authenticator. You will do this only once — after that, every browser simply asks you to unlock.'
-                : 'Enter your admin password and the 6-digit code from Google Authenticator.'}
+                : status.offline
+                  ? 'You are offline, so this device is using its existing local unlock. Reconnect to use the one server setup everywhere.'
+                  : 'Enter your admin password and the 6-digit code from Google Authenticator.'}
             </p>
           </div>
           {setup && (
@@ -2840,7 +2842,7 @@ export default function App() {
       })
       .catch(() => {
         if (!live) return;
-        setAuthStatus({ authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local' });
+        setAuthStatus({ authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local', offline: true });
         setPhase('locked');
       });
     return () => { live = false; };
@@ -2881,7 +2883,7 @@ export default function App() {
   if (!unlocked || !authStatus) {
     return (
       <Unlock
-        status={authStatus ?? { authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local' }}
+        status={authStatus ?? { authenticated: false, setupRequired: false, username: '', totpEnabled: true, source: 'local', offline: true }}
         hallName={s.settings.hallName}
         onUnlocked={() => {
           setAuthStatus((prev) => prev ? { ...prev, authenticated: true, setupRequired: false } : prev);

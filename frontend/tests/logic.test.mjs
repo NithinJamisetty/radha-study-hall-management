@@ -576,7 +576,7 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     await assert.rejects(auth.login('bad-password', '000000', true), /Invalid password or Google Authenticator code/);
   });
 
-  // (b) Nothing set up anywhere: setup once, saved to server.
+  // (b) Nothing set up anywhere: setup once, saved only to the server.
   backing.clear();
   let setupPosted = null;
   stubFetch((url, init) => {
@@ -584,7 +584,7 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     if (url.endsWith('/setup')) { setupPosted = JSON.parse(init.body); return jsonStub(200, { authenticated: true }); }
     return jsonStub(404, {});
   });
-  await acheck('client: first setup completes locally and posts config to server', async () => {
+  await acheck('client: first setup posts to server, stores only session marker', async () => {
     const st = await auth.getAuthStatus();
     assert.equal(st.setupRequired, true);
     assert.equal(st.source, 'server');
@@ -597,60 +597,115 @@ const wrongTotp = (secret) => (totpNow(secret) === '000000' ? '111111' : '000000
     await auth.completeSetup('new-password-1', totpNow(info.manualKey));
     assert.equal(setupPosted.totpSecret, info.manualKey);
     assert.ok(setupPosted.passwordSaltB64 && setupPosted.passwordHashB64);
-    assert.equal(JSON.parse(backing.get('radha_vault_cfg_v1')).setupCompleted, true);
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(backing.has('radha_pending_setup_secret_v1'), false);
+    assert.equal(JSON.parse(backing.get('radha_vault_session_v1')).server, true);
   });
 
-  // (c) Setup raced another browser: 403 -> clear error, local vault dropped.
+  // (c) Setup raced another browser: 403 -> clear error, no local credential.
   backing.clear();
   stubFetch((url) => (url.endsWith('/status') ? statusUnconfigured() : jsonStub(403, { error: 'already' })));
-  await acheck('client: setup 403 clears just-created vault, tells user to sign in', async () => {
+  await acheck('client: setup 403 clears pending/local state, tells user to sign in', async () => {
     const info = await auth.getSetupInfo();
     await assert.rejects(
       auth.completeSetup('new-password-1', totpNow(info.manualKey)),
       /already completed.*existing password/
     );
     assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(backing.has('radha_pending_setup_secret_v1'), false);
+    assert.equal(backing.has('radha_vault_session_v1'), false);
   });
 
-  // (d) Current browser with old local vault: no re-setup, migrates on login.
+  // (d) Server reset + stale local vault: setup always wins; old credentials
+  // are cleared and never migrated back to the server.
   backing.clear();
   const oldInfo = auth.getStandaloneSetupInfo();
   await auth.completeStandaloneSetup('old-password-123', totpNow(oldInfo.manualKey));
-  backing.delete('radha_vault_session_v1');
+  assert.equal(backing.has('radha_vault_cfg_v1'), true);
+  assert.equal(backing.has('radha_vault_session_v1'), true);
   setupPosted = null;
   stubFetch((url, init) => {
     if (url.endsWith('/status')) return statusUnconfigured();
     if (url.endsWith('/setup')) { setupPosted = JSON.parse(init.body); return jsonStub(200, { authenticated: true }); }
     return jsonStub(404, {});
   });
-  await acheck('client: existing local vault -> unlock (no setup), login migrates it', async () => {
+  await acheck('client: server setupRequired + stale local vault -> setup, no migration', async () => {
     const st = await auth.getAuthStatus();
-    assert.equal(st.setupRequired, false);
-    assert.equal(st.source, 'local');
+    assert.equal(st.setupRequired, true);
+    assert.equal(st.source, 'server');
     assert.equal(st.authenticated, false);
-    assert.equal(await auth.getSetupInfo(), null);
-    await auth.login('old-password-123', totpNow(oldInfo.manualKey), true);
-    assert.equal(setupPosted.totpSecret, oldInfo.manualKey); // same Authenticator entry
-    assert.equal(auth.getStandaloneAuthStatus().authenticated, true);
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(backing.has('radha_vault_session_v1'), false);
+
+    await assert.rejects(
+      auth.login('old-password-123', totpNow(oldInfo.manualKey), true),
+      /First-time setup is required/
+    );
+    assert.equal(setupPosted, null); // login did not resurrect/migrate old vault
+    assert.equal(fetchCalls.some((c) => c.url.endsWith('/setup')), false);
+
+    const info = await auth.getSetupInfo();
+    assert.ok(info.manualKey);
+    assert.notEqual(info.manualKey, oldInfo.manualKey);
+    await auth.completeSetup('replacement-password-1', totpNow(info.manualKey));
+    assert.equal(setupPosted.totpSecret, info.manualKey);
+    assert.notEqual(setupPosted.totpSecret, oldInfo.manualKey);
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(backing.has('radha_pending_setup_secret_v1'), false);
+    assert.equal(JSON.parse(backing.get('radha_vault_session_v1')).server, true);
   });
-  await acheck('client: offline falls back to local vault login', async () => {
-    backing.delete('radha_vault_session_v1');
-    stubFetch(() => { throw new Error('offline'); });
+
+  // (e) Server configured + stale local vault: unlock only; local credential
+  // is removed and no setup/migration request is made.
+  backing.clear();
+  const staleInfo = auth.getStandaloneSetupInfo();
+  await auth.completeStandaloneSetup('stale-password-123', totpNow(staleInfo.manualKey));
+  stubFetch((url) => (url.endsWith('/status') ? statusConfigured() : jsonStub(200, { authenticated: true })));
+  await acheck('client: server configured + stale local vault -> unlock only', async () => {
+    const st = await auth.getAuthStatus();
+    assert.equal(st.setupRequired, false);
+    assert.equal(st.source, 'server');
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(await auth.getSetupInfo(), null);
+    assert.equal(backing.has('radha_pending_setup_secret_v1'), false);
+    await auth.login('server-password', '123456', true);
+    assert.equal(fetchCalls.some((c) => c.url.endsWith('/setup')), false);
+    assert.equal(fetchCalls.some((c) => c.url.endsWith('/login')), true);
+    assert.equal(JSON.parse(backing.get('radha_vault_session_v1')).server, true);
+  });
+
+  // (f) Offline fallback is only for an already-completed local vault.
+  backing.clear();
+  const offlineInfo = auth.getStandaloneSetupInfo();
+  await auth.completeStandaloneSetup('old-password-123', totpNow(offlineInfo.manualKey));
+  backing.delete('radha_vault_session_v1');
+  stubFetch(() => { throw new Error('offline'); });
+  await acheck('client: offline falls back clearly to existing local vault', async () => {
     const st = await auth.getAuthStatus();
     assert.equal(st.source, 'local');
+    assert.equal(st.offline, true);
     assert.equal(st.setupRequired, false);
-    await auth.login('old-password-123', totpNow(oldInfo.manualKey), true);
+    await auth.login('old-password-123', totpNow(offlineInfo.manualKey), true);
     assert.equal(auth.getStandaloneAuthStatus().authenticated, true);
   });
 
-  // (e) Offline first setup still works locally (migrates later).
+  // (g) Offline with no local vault: do not invent another Authenticator.
   backing.clear();
   stubFetch(() => { throw new Error('offline'); });
-  await acheck('client: offline first setup keeps local vault', async () => {
-    const info = await auth.getSetupInfo();
-    assert.ok(info.manualKey);
-    await auth.completeSetup('offline-pass-1', totpNow(info.manualKey));
-    assert.equal(JSON.parse(backing.get('radha_vault_cfg_v1')).setupCompleted, true);
+  await acheck('client: offline without local vault creates no setup secret', async () => {
+    const st = await auth.getAuthStatus();
+    assert.equal(st.source, 'local');
+    assert.equal(st.offline, true);
+    assert.equal(st.setupRequired, false);
+    assert.equal(await auth.getSetupInfo(), null);
+    await assert.rejects(
+      auth.completeSetup('offline-pass-1', '123456'),
+      /Setup needs a connection/
+    );
+    await assert.rejects(auth.login('offline-pass-1', '123456', true), /Please reconnect/);
+    assert.equal(backing.has('radha_vault_cfg_v1'), false);
+    assert.equal(backing.has('radha_pending_setup_secret_v1'), false);
+    assert.equal(backing.has('radha_vault_session_v1'), false);
   });
 }
 
