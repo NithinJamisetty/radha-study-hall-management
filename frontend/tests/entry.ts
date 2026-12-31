@@ -8,3 +8,5 @@ export * as utils from '../src/utils.ts';
 export * as world from '../src/world.ts';
 export * as notifications from '../src/notifications.ts';
 export * as viewport from '../src/viewport.ts';
+
+export * as insights from "../src/insights.ts";

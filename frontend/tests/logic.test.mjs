@@ -10,7 +10,7 @@ globalThis.localStorage = {
 };
 globalThis.sessionStorage = globalThis.localStorage;
 
-const { store, bot, auth, excel, attach, sync, utils, world, notifications, viewport } = await import('./.bundle/entry.mjs');
+const { store, bot, auth, excel, attach, sync, utils, world, notifications, viewport, insights } = await import('./.bundle/entry.mjs');
 
 let passed = 0;
 const check = (label, fn) => { fn(); passed++; console.log('ok -', label); };
@@ -1664,6 +1664,111 @@ check('chat: daily fresh start (IST), old history pruned on load/merge', () => {
   const r = bot.handleLocally('clear chat');
   assert.match(r.reply, /Chat cleared/);
   assert.equal(store.getState().chat.length, 0);
+});
+
+
+check('insights: pending/overdue rows urgent-first, reminder message + wa.me', () => {
+  store.__resetStore(); store.getState();
+  const today = store.todayStr();
+  store.update((d) => {
+    d.settings.upiId = 'radha@okbank';
+    const put = (code, st) => { d.seats.find((x) => x.code === code).student = st; };
+    put('AC-01', { name: 'Kavya', phone: '9876543210', feeAmount: 1500, feeStatus: 'PENDING', joinedDate: today, expiryDate: store.addDays(today, -2) });
+    put('AC-02', { name: 'Ravi', feeAmount: 1500, feeStatus: 'PENDING', joinedDate: today, expiryDate: store.addDays(today, 5) });
+    put('NA-01', { name: 'Meena', feeAmount: 1000, feeStatus: 'PAID', joinedDate: today, expiryDate: store.addDays(today, -1) });
+    d.seats.find((x) => x.code === 'AC-01').student2 =
+      { name: 'Divya', phone: '9123456780', feeAmount: 800, feeStatus: 'PENDING', joinedDate: today, expiryDate: store.addDays(today, 1) };
+  });
+  const s = store.getState();
+  const rows = insights.pendingFeeRows(s);
+  // overdue first (Meena paid-but-expired, Kavya), then Divya (shared slot), Ravi
+  assert.deepEqual(rows.map((r) => r.student.name), ['Kavya', 'Meena', 'Divya', 'Ravi']);
+  assert.equal(rows[0].overdue, true);
+  const msg = insights.feeReminderMessage(s, rows[2]); // Divya, slot 2 — own name/amount
+  assert.match(msg, /Hello Divya/);
+  assert.match(msg, /₹800/);
+  assert.match(msg, /radha@okbank/);
+  assert.match(msg, /ignore this message if you have already paid/);
+  assert.match(insights.feeReminderMessage(s, rows[0]), /was due on/);
+  assert.equal(insights.waMeLink('9876543210', 'hi there'), 'https://wa.me/919876543210?text=hi%20there');
+  assert.equal(insights.waMeLink(undefined, 'hi'), 'https://wa.me/?text=hi'); // admin picks contact
+  // mark reminded stamps + survives sync merge
+  store.update((d) => { d.seats.find((x) => x.code === 'AC-01').student.lastRemindedAt = today; });
+  const other = JSON.parse(JSON.stringify(store.emptyState()));
+  const merged = sync.mergeStates(store.getState(), other);
+  assert.equal(merged.seats.find((x) => x.code === 'AC-01').student.lastRemindedAt, today);
+});
+
+check('insights: receipt from real fee record, text + printable html', () => {
+  const s = store.getState();
+  const fee = { id: 'fee-test-1', date: store.todayStr(), studentName: 'Kavya', seatCode: 'AC-01', amount: 1500, expiryDate: store.addDays(store.todayStr(), 30) };
+  const r = insights.receiptForFee(s, fee);
+  assert.match(r.receiptNo, /^RSH-\d{8}-\d{4}$/);
+  assert.equal(insights.receiptNoFor(fee), r.receiptNo); // stable
+  const text = insights.receiptText(r);
+  assert.match(text, /FEE RECEIPT/);
+  assert.match(text, /Received from: Kavya/);
+  assert.match(text, /Seat: AC-01/);
+  assert.match(text, /Amount paid: ₹1,500/);
+  assert.match(text, /Membership valid until:/);
+  const html = insights.receiptHtml(r);
+  assert.match(html, /Fee Receipt/);
+  assert.match(html, /₹1,500/);
+  assert.doesNotMatch(html, /<script src/); // self-contained, no external/public link
+});
+
+check('insights: smart suggestions from real data + empty state', () => {
+  const s = store.getState(); // Kavya/Meena overdue etc from previous check
+  store.update((d) => {
+    d.waitlist.push({ id: 'wl-1', name: 'Arun', phone: '9000000001', preferredZone: 'AC', preferredShift: 'full', createdAt: store.todayStr() });
+    d.repairs.push({ id: 'rep-old', title: 'Fan', detail: 'noise', location: 'AC hall', status: 'OPEN', createdAt: new Date(Date.now() - 5 * 86400e3).toISOString() });
+    d.fees.push({ id: 'fee-today', date: store.todayStr(), studentName: 'Ravi', seatCode: 'AC-02', amount: 1500 });
+  });
+  const list = insights.smartSuggestions(store.getState());
+  const ids = list.map((x) => x.id);
+  assert.ok(ids.includes('overdue-fees'), ids.join(','));
+  assert.ok(ids.includes('waitlist-seat'));
+  assert.ok(ids.includes('old-repairs'));
+  assert.ok(ids.includes('receipts-today'));
+  const wl = list.find((x) => x.id === 'waitlist-seat');
+  assert.match(wl.waHref, /^https:\/\/wa\.me\/919000000001\?text=/);
+  assert.ok(list.length <= 5);
+  // clean hall -> no suggestions (positive empty state in UI)
+  store.__resetStore(); store.getState();
+  assert.deepEqual(insights.smartSuggestions(store.getState()), []);
+  assert.deepEqual(insights.pendingFeeRows(store.getState()), []);
+});
+
+check('bot: reminders/receipt/suggestions, never fake-sends WhatsApp', () => {
+  store.__resetStore(); store.getState();
+  const today = store.todayStr();
+  store.update((d) => {
+    d.seats.find((x) => x.code === 'AC-03').student =
+      { name: 'Kavya', phone: '9876543210', feeAmount: 1500, feeStatus: 'PENDING', joinedDate: today, expiryDate: store.addDays(today, -1) };
+  });
+  let r = bot.handleLocally('fee reminders evariki pampali');
+  assert.match(r.reply, /Kavya \(AC-03\)/);
+  assert.match(r.reply, /OVERDUE/);
+  assert.match(r.reply, /I never send messages myself/);
+  assert.doesNotMatch(r.reply, /sent|pampesanu/i);
+  r = bot.handleLocally('suggestions cheppu');
+  assert.match(r.reply, /overdue/i);
+  r = bot.handleLocally('receipt chupinchu');
+  assert.match(r.reply, /No fee payments recorded yet/);
+  r = bot.handleLocally('Kavya paid 1500 fee');
+  assert.match(r.reply, /receipt is on the Fees page/);
+  const fee = store.getState().fees.at(-1);
+  assert.equal(fee.expiryDate, store.addDays(today, 30)); // receipt expiry captured
+  r = bot.handleLocally('latest receipt');
+  assert.match(r.reply, /FEE RECEIPT/);
+  assert.match(r.reply, /Kavya/);
+  assert.match(r.reply, /cannot send it myself/);
+  // UI wiring present, admin-only surfaces only
+  const app = fs2.readFileSync('src/App.tsx', 'utf8');
+  assert.match(app, /SmartSuggestions s=\{s\} go=\{go\}/);
+  assert.match(app, /Pending \/ overdue fees/);
+  assert.match(app, /ReceiptSheet/);
+  assert.match(app, /markReminded/);
 });
 
 console.log(`\nAll ${passed} checks passed.`);

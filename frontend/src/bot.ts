@@ -16,6 +16,9 @@ import {
   findStudentSeat, getState, logActivity, planCapacityChange, resetAllData, resetSeating,
   extractUserName, todayStr, uid, update,
 } from './store.ts';
+import {
+  feeReminderMessage, pendingFeeRows, receiptForFee, receiptText, smartSuggestions,
+} from './insights.ts';
 
 export interface BotReply {
   reply: string;
@@ -212,7 +215,7 @@ export function handleLocally(rawText: string): BotReply | null {
   // Capabilities
   if (/(what can you do|em cheyagalaru|emi cheyagalaru|help)/.test(lower)) {
     return {
-      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data — including male/female counts (seats are blue for male, pink for female)\n• Record admissions (say male/female and I will colour the seat), fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Read pictures and files you attach here — a fee receipt, seating photo, Excel sheet or list — and answer about them\n• Change hall capacity (say \u201cAC seats 70\u201d) and reset seating — only after you confirm in chat\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
+      reply: `Here's what I can do${name(s)} 😄\n• Answer students, seats, fees and attendance questions from real data — including male/female counts (seats are blue for male, pink for female)\n• Record admissions (say male/female and I will colour the seat), fee collections and attendance\n• Assign and vacate seats — for bulk updates, use Excel upload on the Seating page\n• Log repairs, waitlist and expenses, and draft notices\n• Fee reminders, receipts and smart suggestions — ask for fee reminders, a receipt, or suggestions; WhatsApp always opens for you to send\n• Read pictures and files you attach here — a fee receipt, seating photo, Excel sheet or list — and answer about them\n• Change hall capacity (say \u201cAC seats 70\u201d) and reset seating — only after you confirm in chat\n• Remember your name and the rules you teach me\n\nJust ask, and I'll get it done.`,
       changed: false,
     };
   }
@@ -378,6 +381,42 @@ export function handleLocally(rawText: string): BotReply | null {
     }
   }
 
+
+  // Fee reminders / receipts / smart suggestions (admin-only features).
+  // The bot never sends WhatsApp itself — it prepares the message and
+  // points to the one-tap buttons; only the admin sends.
+  if (/(suggestion|suggest|em cheyali|emi cheyali|what should i do|next em|ippudu em)/.test(lower)) {
+    const list = smartSuggestions(s);
+    if (!list.length)
+      return { reply: `Everything looks good right now${name(s)} 🎉 No pending fees, old repairs or empty-seat worries. My smart suggestions are also on the Home page.`, changed: false };
+    return {
+      reply: `Here is what needs your attention${name(s)} ✨\n${list.map((x) => `${x.icon} ${x.title}`).join('\n')}\n\nThey are on the Home page too, with buttons to act on each one.`,
+      changed: false,
+    };
+  }
+  if (/(receipt|raseed|rasid)/.test(lower)) {
+    const last = [...s.fees].reverse()[0];
+    if (!last)
+      return { reply: `No fee payments recorded yet${name(s)}, so there is no receipt to show. Record a payment on the Fees page and the receipt opens right away.`, changed: false };
+    return {
+      reply: `Here is the latest receipt${name(s)} 🧾\n\n${receiptText(receiptForFee(s, last))}\n\nOn the Fees page, tap Receipt beside any payment to WhatsApp, copy, download or print it. I cannot send it myself — WhatsApp opens for you to tap send.`,
+      changed: false,
+    };
+  }
+  if (/(reminder|remind|gurtu chey|gurthu chey|message pampu|msg pampu)/.test(lower) &&
+      /(fee|pending|due|overdue|student|evar|who|andar|all)/.test(lower)) {
+    const rows = pendingFeeRows(s);
+    if (!rows.length)
+      return { reply: `No fee reminders needed${name(s)} 🎉 Everyone has paid.`, changed: false };
+    const list = rows.slice(0, 10).map((r) =>
+      `• ${r.student.name} (${r.seatCode}) — ${inr(r.student.feeAmount)}${r.overdue ? ' OVERDUE' : ''}${r.student.lastRemindedAt ? `, reminded ${r.student.lastRemindedAt}` : ''}`).join('\n');
+    const first = rows[0];
+    return {
+      reply: `${rows.length} student${rows.length === 1 ? '' : 's'} need a fee reminder${name(s)}:\n${list}${rows.length > 10 ? `\n…and ${rows.length - 10} more` : ''}\n\nOpen Fees → Pending / overdue fees and tap Remind beside each name — WhatsApp opens with the message ready, you tap send. I never send messages myself.\n\nExample message for ${first.student.name}:\n${feeReminderMessage(s, first)}`,
+      changed: false,
+    };
+  }
+
   // Fee payment: "Kavya ₹1500 fee kattindi" / "collected 12500 from 8 students"
   if (/(fee|kattindi|kattadu|kattaru|paid|collected|collection)/.test(lower) && !isQuestion(lower) && !/(join|admission|new student|kotha student)/.test(lower)) {
     const amount = amountIn(text);
@@ -393,6 +432,7 @@ export function handleLocally(rawText: string): BotReply | null {
           id: uid('fee'), date: todayStr(),
           studentName: seat?.student?.name ?? (feeName || 'Collection'),
           seatCode: seat?.code, amount,
+          expiryDate: seat ? addDays(todayStr(), 30) : undefined,
         });
         if (seat) {
           const target = findSeat(d, seat.code)!;
@@ -403,7 +443,7 @@ export function handleLocally(rawText: string): BotReply | null {
       const t = deriveStats(getState()).todayFees;
       return {
         reply: seat
-          ? `✅ Fee of ${inr(amount)} recorded for ${seat.student!.name} (${seat.code})${name(s)}. Status is PAID, valid until ${addDays(todayStr(), 30)}. Today's total collection: ${inr(t.total)} (${t.count} payments).`
+          ? `✅ Fee of ${inr(amount)} recorded for ${seat.student!.name} (${seat.code})${name(s)}. Status is PAID, valid until ${addDays(todayStr(), 30)}. The receipt is on the Fees page (tap Receipt to WhatsApp it). Today's total collection: ${inr(t.total)} (${t.count} payments).`
           : `✅ Fee collection of ${inr(amount)} recorded${name(s)}. Today's total: ${inr(t.total)} (${t.count} payments). Tell me the student name or seat and I'll mark their status PAID too.`,
         changed: true,
       };

@@ -30,6 +30,8 @@ export interface Student {
   expiryDate: string; // yyyy-mm-dd
   shift?: Shift | 'full';
   notes?: string;
+  /** last date (yyyy-mm-dd) admin sent/opened a fee reminder */
+  lastRemindedAt?: string;
 }
 
 export interface Seat {
@@ -85,6 +87,8 @@ export interface FeeCollection {
   studentName: string;
   seatCode?: string;
   amount: number;
+  /** membership valid-until after this payment (for receipts) */
+  expiryDate?: string;
   updatedAt?: string;
 }
 

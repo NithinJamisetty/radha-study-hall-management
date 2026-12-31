@@ -9,14 +9,14 @@ import {
   Sun, Sunrise, Sunset, Trash2, TrendingUp, TriangleAlert, Upload, Users, Wallet, Wrench, X,
 } from 'lucide-react';
 import {
-  Gender, HallState, Seat, Shift, Student, addDays, allStudents, buildTodayReport, changeCapacity, clearChat,
+  FeeCollection, Gender, HallState, Seat, Shift, Student, StudentRow, addDays, allStudents, buildTodayReport, changeCapacity, clearChat,
   deriveStats, findSeat, formatChatTime, getState, logActivity, normalizeState, planCapacityChange, pruneChatForNewDay, resetAllData,
   resetSeating, stripChatMarkdown, subscribe, todayStr, uid, update,
 } from './store.ts';
 import { chat } from './bot.ts';
 import { completeSetup, getAuthStatus, getSetupInfo, login, logout } from './auth.ts';
 import {
-  cloudPull, cloudPush, download, exportSeatsXlsx, feeReminderText, requestNotifications, showNotification,
+  cloudPull, cloudPush, download, exportSeatsXlsx, requestNotifications, showNotification,
   inr, qrSvg, seatsCsv, upiLink, waLink,
 } from './utils.ts';
 import { ImportPlan, applyImportPlan, planSeatFileImport, templateXlsxBlob } from './excel.ts';
@@ -26,6 +26,10 @@ import {
   NOTIF_DEFS, normalizeNotificationPrefs, startNotificationScheduler,
 } from './notifications.ts';
 import { HallWorld } from './scene.tsx';
+import {
+  feeReminderMessage, niceDate, pendingFeeRows, receiptForFee, receiptHtml, receiptText,
+  smartSuggestions, waMeLink,
+} from './insights.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
@@ -608,6 +612,148 @@ function Unlock({ status, hallName, onUnlocked }: {
   );
 }
 
+
+/* ---- fee reminders, receipts, smart suggestions (admin-only) ---- */
+/** Stamp the reminder date on the student (sync-safe: seat updatedAt is
+ *  stamped by update(), so other admin devices see it within seconds). */
+function markReminded(row: StudentRow) {
+  update((d) => {
+    const seat = findSeat(d, row.seatCode);
+    const target = row.slot === 1 ? seat?.student : seat?.student2;
+    if (target) target.lastRemindedAt = todayStr();
+  });
+}
+
+function ReminderButtons({ s, row, compact = false }: { s: HallState; row: StudentRow; compact?: boolean }) {
+  const msg = feeReminderMessage(s, row);
+  return (
+    <span className="flex items-center gap-1.5 shrink-0">
+      <a className="chip !min-h-[36px]" target="_blank" rel="noreferrer"
+        href={waMeLink(row.student.phone, msg)} onClick={() => markReminded(row)}
+        aria-label={`WhatsApp fee reminder to ${row.student.name}`}>
+        <MessageCircle className="w-3.5 h-3.5" /> {compact ? 'Remind' : 'WhatsApp reminder'}
+      </a>
+      <button className="chip !min-h-[36px] !px-2.5" aria-label={`Copy reminder for ${row.student.name}`}
+        onClick={() => { void copyText(msg, 'Reminder copied'); markReminded(row); }}>
+        <Copy className="w-3.5 h-3.5" />
+      </button>
+    </span>
+  );
+}
+
+function ReceiptSheet({ s, fee, onClose }: { s: HallState; fee: FeeCollection; onClose: () => void }) {
+  const r = receiptForFee(s, fee);
+  const text = receiptText(r);
+  const print = () => {
+    const w = window.open('', '_blank');
+    if (!w) { toast('Popup blocked — use Download instead'); return; }
+    w.document.write(receiptHtml(r).replace('</body>', '<script>setTimeout(()=>window.print(),350)<\/script></body>'));
+    w.document.close();
+  };
+  return (
+    <Sheet title="Fee receipt" sub="Admin only — send it to the student yourself" onClose={onClose}>
+      <div className="rounded-[22px] overflow-hidden border border-pine-800/10 shadow-soft">
+        <div className="p-5 text-center text-white" style={{ background: 'linear-gradient(140deg,#14a37c,#0b3d2e)' }}>
+          <div className="font-display font-bold text-[22px] leading-tight break-words">{r.hallName}</div>
+          <div className="text-[11px] font-extrabold uppercase tracking-[0.22em] text-emerald-100/85 mt-1">Fee receipt</div>
+        </div>
+        <div className="bg-white p-5 space-y-2.5 text-sm">
+          {[
+            ['Receipt No', r.receiptNo],
+            ['Date', niceDate(r.date)],
+            ['Received from', r.studentName],
+            ...(r.seatCode ? [['Seat', r.seatCode]] : []),
+            ...(r.expiryDate ? [['Valid until', niceDate(r.expiryDate)]] : []),
+          ].map(([k, v]) => (
+            <div key={k} className="flex justify-between gap-3">
+              <span className="text-slate-500">{k}</span>
+              <b className="text-pine-900 text-right break-words">{v}</b>
+            </div>
+          ))}
+          <div className="border-t-2 border-dashed border-slate-200 pt-3 flex justify-between items-center gap-3">
+            <span className="text-slate-500">Amount paid</span>
+            <span className="font-display font-bold text-[26px] text-pine-900">{inr(r.amount)}</span>
+          </div>
+          <p className="text-center text-slate-500 text-xs pt-1">Thank you for your payment. Happy studying! 📚</p>
+        </div>
+      </div>
+      <div className="grid grid-cols-2 gap-2.5 mt-4">
+        <a className="btn-primary !min-h-[48px] justify-center" target="_blank" rel="noreferrer"
+          href={waMeLink(r.phone, text)}>
+          <MessageCircle className="w-4 h-4" /> WhatsApp receipt
+        </a>
+        <button className="btn-ghost !min-h-[48px] justify-center" onClick={() => void copyText(text, 'Receipt copied')}>
+          <Copy className="w-4 h-4" /> Copy receipt
+        </button>
+        <button className="btn-ghost !min-h-[48px] justify-center"
+          onClick={() => download(`receipt-${r.receiptNo}.html`, receiptHtml(r), 'text/html')}>
+          <Download className="w-4 h-4" /> Download
+        </button>
+        <button className="btn-ghost !min-h-[48px] justify-center" onClick={print}>
+          <FileText className="w-4 h-4" /> Print
+        </button>
+      </div>
+      <p className="text-xs text-slate-500 mt-3 text-center">WhatsApp opens with the receipt ready — you tap send. Nothing is sent automatically.</p>
+    </Sheet>
+  );
+}
+
+const SUGGEST_DISMISS_KEY = 'radha_suggestions_dismissed';
+function SmartSuggestions({ s, go }: { s: HallState; go: (t: Tab) => void }) {
+  const [dismissed, setDismissed] = useState<string[]>(() => {
+    try {
+      const raw = JSON.parse(localStorage.getItem(SUGGEST_DISMISS_KEY) || '{}');
+      return raw.date === todayStr() && Array.isArray(raw.ids) ? raw.ids : [];
+    } catch { return []; }
+  });
+  const all = smartSuggestions(s);
+  const shown = all.filter((x) => !dismissed.includes(x.id));
+  const dismiss = (id: string) => {
+    const next = [...dismissed, id];
+    setDismissed(next);
+    try { localStorage.setItem(SUGGEST_DISMISS_KEY, JSON.stringify({ date: todayStr(), ids: next })); } catch { /* ignore */ }
+  };
+  return (
+    <div className="card p-4 sm:p-6 min-w-0 rise" style={{ animationDelay: '60ms' }}>
+      <CardHead icon={Sparkles} title="deepuu's smart suggestions" sub="From your live hall data — admin only" />
+      {shown.length === 0 ? (
+        <p className="text-sm text-slate-600 flex items-start gap-2 min-w-0">
+          <CircleCheck className="w-4 h-4 text-pine-600 shrink-0 mt-0.5" />
+          <span className="min-w-0 break-words">{all.length
+            ? 'All suggestions dismissed for today. They will be back tomorrow if still needed.'
+            : 'Everything looks good — no pending fees, repairs or empty-seat worries right now. 🎉'}</span>
+        </p>
+      ) : (
+        <div className="space-y-3">
+          {shown.map((x) => (
+            <div key={x.id} className="flex gap-3 rounded-2xl border border-pine-800/8 bg-pine-50/60 p-3.5 min-w-0">
+              <div className="text-[22px] leading-none shrink-0 mt-0.5" aria-hidden>{x.icon}</div>
+              <div className="flex-1 min-w-0">
+                <div className="text-sm font-bold text-pine-950 break-words">{x.title}</div>
+                <p className="text-[13px] text-slate-600 mt-0.5 break-words">{x.body}</p>
+                <div className="flex flex-wrap gap-2 mt-2.5">
+                  <button className="chip !min-h-[38px]" onClick={() => go(x.tab)}>
+                    {x.actionLabel} <ArrowUpRight className="w-3.5 h-3.5" />
+                  </button>
+                  {x.waHref && (
+                    <a className="chip !min-h-[38px]" target="_blank" rel="noreferrer" href={x.waHref}>
+                      <MessageCircle className="w-3.5 h-3.5" /> {x.waLabel || 'WhatsApp'}
+                    </a>
+                  )}
+                </div>
+              </div>
+              <button aria-label={`Dismiss suggestion: ${x.title}`} onClick={() => dismiss(x.id)}
+                className="btn-ghost !min-h-[36px] !p-0 w-9 h-9 !rounded-full shrink-0">
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+          ))}
+        </div>
+      )}
+    </div>
+  );
+}
+
 /* ---------------- Overview ---------------- */
 function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
   const st = deriveStats(s);
@@ -703,6 +849,8 @@ function Overview({ s, go }: { s: HallState; go: (t: Tab) => void }) {
           </div>
         </div>
       </div>
+
+      <SmartSuggestions s={s} go={go} />
 
       <div className="grid grid-cols-2 lg:grid-cols-4 gap-3 sm:gap-4 scene">
         <Stat label="Active students" value={st.totalStudents} icon={Users} delay={0}
@@ -831,6 +979,7 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
       expiryDate: cur?.expiryDate || addDays(todayStr(), 30),
       shift: shift as Student['shift'],
       notes: cur?.notes,
+      lastRemindedAt: cur?.lastRemindedAt,
     };
     update((d) => {
       const t = findSeat(d, live.code)!;
@@ -917,9 +1066,9 @@ function SeatEditor({ seat, onClose }: { seat: Seat; onClose: () => void }) {
             <div className="text-[13px] min-w-0">
               <div className="font-bold text-pine-900 flex items-center gap-1.5"><QrCode className="w-4 h-4 text-pine-600" /> UPI fee QR</div>
               <div className="text-slate-600 mt-0.5">{inr(cur.feeAmount)} · <span className="break-all">{s.settings.upiId}</span></div>
-              <a className="chip mt-2.5" href={waLink(cur.phone, feeReminderText(s, live))} target="_blank" rel="noreferrer">
-                <MessageCircle className="w-3.5 h-3.5" /> WhatsApp reminder
-              </a>
+              <div className="mt-2.5">
+                <ReminderButtons s={s} row={{ seatCode: live.code, zone: live.zone, slot, student: cur }} />
+              </div>
             </div>
           </div>
         )}
@@ -1447,11 +1596,8 @@ function Students({ s, go }: { s: HallState; go: (t: Tab) => void }) {
                   {r.student.phone && (
                     <span className="text-xs text-slate-600 flex items-center gap-1.5"><Phone className="w-3.5 h-3.5 text-pine-600" />{r.student.phone}</span>
                   )}
-                  {r.student.feeStatus === 'PENDING' && (
-                    <a className="chip ml-auto !min-h-[36px]" target="_blank" rel="noreferrer"
-                      href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>
-                      <MessageCircle className="w-3.5 h-3.5" /> WhatsApp reminder
-                    </a>
+                  {(r.student.feeStatus === 'PENDING' || left < 0) && (
+                    <span className="ml-auto"><ReminderButtons s={s} row={r} /></span>
                   )}
                 </div>
               </div>
@@ -1467,21 +1613,29 @@ function Fees({ s }: { s: HallState }) {
   const st = deriveStats(s);
   const [name, setName] = useState('');
   const [amount, setAmount] = useState('');
-  const pending = allStudents(s).filter((r) => r.student.feeStatus === 'PENDING');
+  const pending = pendingFeeRows(s);
+  const [receiptFee, setReceiptFee] = useState<FeeCollection | null>(null);
   function record() {
     const amt = Number(amount);
     if (!amt) { toast('Enter an amount'); return; }
     const row = allStudents(s).find((r) => r.student.name.toLowerCase() === name.trim().toLowerCase());
+    const fee: FeeCollection = {
+      id: uid('fee'), date: todayStr(),
+      studentName: row?.student.name || name.trim() || 'Collection',
+      seatCode: row?.seatCode, amount: amt,
+      expiryDate: row ? addDays(todayStr(), 30) : undefined,
+    };
     update((d) => {
-      d.fees.push({ id: uid('fee'), date: todayStr(), studentName: name.trim() || 'Collection', seatCode: row?.seatCode, amount: amt });
+      d.fees.push(fee);
       if (row) {
         const seat = findSeat(d, row.seatCode)!;
         const target = row.slot === 1 ? seat.student : seat.student2;
         if (target) { target.feeStatus = 'PAID'; target.expiryDate = addDays(todayStr(), 30); }
       }
-      logActivity(d, `Fee: ${name.trim() || 'Collection'} ${inr(amt)}`);
+      logActivity(d, `Fee: ${fee.studentName} ${inr(amt)}`);
     });
     setName(''); setAmount(''); toast('Fee recorded');
+    setReceiptFee(fee); // receipt ready to WhatsApp / download / print
   }
   return (
     <div className="space-y-4 sm:space-y-5">
@@ -1516,21 +1670,24 @@ function Fees({ s }: { s: HallState }) {
       </div>
       <div className="stagger grid lg:grid-cols-2 gap-4 sm:gap-5">
         <div className="card p-4 sm:p-6 min-w-0 rise">
-          <CardHead icon={Clock} title={`Pending fees (${pending.length})`} sub="Students still to pay this month" />
+          <CardHead icon={Clock} title={`Pending / overdue fees (${pending.length})`} sub="Most urgent first — WhatsApp opens for you to send" />
           {pending.length === 0
             ? <p className="text-sm text-slate-600 flex items-center gap-2"><CircleCheck className="w-4 h-4 text-pine-600" /> Everyone has paid. Lovely.</p>
             : pending.map((r) => (
-              <div key={r.seatCode + r.slot} className="flex items-center gap-3 py-2.5 border-b border-pine-800/5 last:border-0">
-                <div className="avatar w-9 h-9 text-sm" style={{ background: avatarGrad(r.student.name) }}>{r.student.name.charAt(0).toUpperCase()}</div>
-                <div className="flex-1 min-w-0">
-                  <div className="text-sm font-semibold truncate">{r.student.name}</div>
-                  <div className="text-xs text-slate-500">{r.seatCode} · until {r.student.expiryDate}</div>
+              <div key={r.seatCode + r.slot} className="flex flex-wrap items-center gap-x-3 gap-y-2 py-2.5 border-b border-pine-800/5 last:border-0">
+                <div className="avatar w-9 h-9 text-sm shrink-0" style={{ background: avatarGrad(r.student.name) }}>{r.student.name.charAt(0).toUpperCase()}</div>
+                <div className="flex-1 min-w-[130px]">
+                  <div className="text-sm font-semibold truncate">{r.student.name}
+                    {r.overdue && <span className="pill pill-rose ml-2">OVERDUE</span>}
+                  </div>
+                  <div className="text-xs text-slate-500 break-words">
+                    {r.seatCode} · {r.overdue ? `expired ${niceDate(r.student.expiryDate)}` : `due ${niceDate(r.student.expiryDate)}`}
+                    {!r.student.phone && ' · no phone saved'}
+                    {r.student.lastRemindedAt && ` · reminded ${niceDate(r.student.lastRemindedAt)}`}
+                  </div>
                 </div>
                 <b className="text-pine-900">{inr(r.student.feeAmount)}</b>
-                <a className="chip !min-h-[36px]" target="_blank" rel="noreferrer"
-                  href={waLink(r.student.phone, feeReminderText(s, findSeat(s, r.seatCode)!))}>
-                  <MessageCircle className="w-3.5 h-3.5" /> Remind
-                </a>
+                <ReminderButtons s={s} row={r} compact />
               </div>
             ))}
         </div>
@@ -1545,12 +1702,17 @@ function Fees({ s }: { s: HallState }) {
                 </div>
                 <span className="flex-1 min-w-0 truncate font-medium">{f.studentName}
                   {f.seatCode && <span className="text-slate-500"> · {f.seatCode}</span>}</span>
-                <span className="text-right"><b className="text-pine-900">{inr(f.amount)}</b>
-                  <span className="block text-[11px] text-slate-500">{f.date}</span></span>
+                <span className="text-right shrink-0"><b className="text-pine-900">{inr(f.amount)}</b>
+                  <span className="block text-[11px] text-slate-500">{niceDate(f.date)}</span></span>
+                <button className="chip !min-h-[36px] shrink-0" onClick={() => setReceiptFee(f)}
+                  aria-label={`Receipt for ${f.studentName}`}>
+                  <Receipt className="w-3.5 h-3.5" /> Receipt
+                </button>
               </div>
             ))}
         </div>
       </div>
+      {receiptFee && <ReceiptSheet s={s} fee={receiptFee} onClose={() => setReceiptFee(null)} />}
     </div>
   );
 }
