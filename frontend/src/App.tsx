@@ -26,18 +26,17 @@ import {
   NOTIF_DEFS, normalizeNotificationPrefs, startNotificationScheduler,
 } from './notifications.ts';
 import { HallWorld } from './scene.tsx';
-import { clampVisualViewportHeight } from './viewport.ts';
 
 type AuthStatus = Awaited<ReturnType<typeof getAuthStatus>>;
 type SetupInfo = Awaited<ReturnType<typeof getSetupInfo>>;
 
-/** iOS keyboard handling: track the visual viewport so layouts can size to
- *  the space actually visible above the keyboard, and flag body.keyboard-open
- *  (hides the bottom nav + chat chips) while a text field is focused on
- *  mobile. Blur / keyboard close restores everything. */
-function useKeyboardViewport() {
+/** Keyboard flag only: while a text field is focused on mobile, hide the
+ *  bottom nav / chat chips / app header so the single chat card gets the
+ *  space. Sizing is pure CSS (100dvh flex column + interactive-widget=
+ *  resizes-content): no visual-viewport height hacks or transforms, which
+ *  caused the keyboard jump and bubble ghosting on iOS. */
+function useKeyboardFlag() {
   useEffect(() => {
-    const vv = window.visualViewport;
     const editable = (el: EventTarget | null): boolean => {
       if (!(el instanceof HTMLElement)) return false;
       if (el.isContentEditable) return true;
@@ -47,38 +46,14 @@ function useKeyboardViewport() {
       return !['checkbox', 'radio', 'file', 'hidden', 'button', 'submit', 'reset', 'range', 'color', 'date', 'time', 'month', 'week'].includes(type);
     };
     const mobile = () => window.matchMedia('(max-width: 1023px)').matches;
-    let focused = false;
     const update = () => {
-      const height = clampVisualViewportHeight(vv ? vv.height : null, window.innerHeight);
-      document.documentElement.style.setProperty('--vvh', `${height}px`);
-      const shrunk = vv ? window.innerHeight - vv.height > 150 : false;
-      document.body.classList.toggle('keyboard-open', mobile() && (focused || shrunk));
-      // Height-only keyboard sizing (--vvh): no transform compensation,
-      // which caused bubble ghosting/double-render on iOS during the
-      // keyboard transition. Pin document scroll so iOS pan cannot
-      // shove the chat screen up.
-      if (mobile() && focused && document.body.classList.contains('chat-tab') && window.scrollY !== 0) {
-        window.scrollTo(0, 0);
-      }
+      document.body.classList.toggle('keyboard-open', mobile() && editable(document.activeElement));
     };
-    const onFocusIn = (e: FocusEvent) => { if (editable(e.target)) { focused = true; update(); } };
-    const onFocusOut = () => {
-      window.setTimeout(() => { focused = editable(document.activeElement); update(); }, 60);
-    };
-    document.addEventListener('focusin', onFocusIn);
-    document.addEventListener('focusout', onFocusOut);
-    vv?.addEventListener('resize', update);
-    vv?.addEventListener('scroll', update);
-    window.addEventListener('resize', update);
-    window.addEventListener('orientationchange', update);
+    document.addEventListener('focusin', update);
+    document.addEventListener('focusout', () => window.setTimeout(update, 60));
     update();
     return () => {
-      document.removeEventListener('focusin', onFocusIn);
-      document.removeEventListener('focusout', onFocusOut);
-      vv?.removeEventListener('resize', update);
-      vv?.removeEventListener('scroll', update);
-      window.removeEventListener('resize', update);
-      window.removeEventListener('orientationchange', update);
+      document.removeEventListener('focusin', update);
       document.body.classList.remove('keyboard-open');
     };
   }, []);
@@ -1891,16 +1866,12 @@ function Chat({ s }: { s: HallState }) {
     return () => window.clearTimeout(t);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.chat.length, busy, importOffer]);
-  // Keyboard open/close and rotation resize the visual viewport: re-pin the
+  // Keyboard open/close and rotation resize the dvh layout: re-pin the
   // latest message so it is never stranded below the composer.
   useEffect(() => {
     const onResize = () => window.setTimeout(() => scrollToLatest('auto'), 120);
-    window.visualViewport?.addEventListener('resize', onResize);
     window.addEventListener('resize', onResize);
-    return () => {
-      window.visualViewport?.removeEventListener('resize', onResize);
-      window.removeEventListener('resize', onResize);
-    };
+    return () => window.removeEventListener('resize', onResize);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [busy, importOffer]);
 
@@ -1980,7 +1951,10 @@ function Chat({ s }: { s: HallState }) {
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-3 min-h-0 rounded-[18px] lg:rounded-[26px] px-2 lg:px-4 pt-3 lg:pt-3 scroll-pt-3 scroll-pb-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      {/* ONE chat card: messages + typing live in the same box — composer
+          is the card footer below a divider, never a separate floating box */}
+      <div className={`chat-card chat-bg flex flex-col flex-1 min-h-0 overflow-hidden rounded-[20px] lg:rounded-[26px] border border-white/70 shadow-soft transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      <div ref={messagesRef} className="chat-messages relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-3 min-h-0 px-2 lg:px-4 pt-3 scroll-pt-3 scroll-pb-3">
         {s.chat.length === 0 && (
           <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
@@ -2075,7 +2049,7 @@ function Chat({ s }: { s: HallState }) {
         <div ref={endRef} />
       </div>
       {s.chat.length === 0 && (
-      <div className="chat-chips flex gap-2 overflow-x-auto no-scrollbar py-1.5 sm:py-2.5 shrink-0 -mx-1 px-1">
+      <div className="chat-chips flex gap-2 overflow-x-auto no-scrollbar py-1.5 sm:py-2 shrink-0 px-2 lg:px-4">
         {chips.map((c, i) => (
           <button key={c.label} className="chip chip-in !min-h-[34px] sm:!min-h-[40px] !text-xs sm:!text-[13px] shadow-soft shrink-0" style={{ animationDelay: `${i * 60}ms` }}
             onClick={() => send(c.label)}>
@@ -2085,7 +2059,7 @@ function Chat({ s }: { s: HallState }) {
       </div>
       )}
       {attachment && (
-        <div className="attach-pop shrink-0 mb-2.5 glass-layer rounded-[20px] p-2.5 flex items-center gap-3">
+        <div className="attach-pop shrink-0 mx-2 lg:mx-4 mb-2 glass-layer rounded-[16px] p-2.5 flex items-center gap-3">
           {attachment.image ? (
             <img src={attachment.image.thumb} alt={attachment.name} className="w-14 h-14 rounded-2xl object-cover border border-pine-800/10" />
           ) : (
@@ -2111,10 +2085,7 @@ function Chat({ s }: { s: HallState }) {
           </button>
         </div>
       )}
-      <div className="chat-composer flex gap-2 sm:gap-2.5 shrink-0">
-        <input ref={fileRef} type="file" className="hidden"
-          accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
-          onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
+      <div className="chat-composer flex items-center gap-2 sm:gap-2.5 shrink-0 border-t border-pine-900/10 bg-white/55 px-2 py-2 lg:px-4 lg:py-3">
         <button type="button" aria-label="Attach a picture or file"
           className="btn-ghost !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-soft hover-lift"
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
@@ -2134,6 +2105,12 @@ function Chat({ s }: { s: HallState }) {
           <Send className="w-5 h-5" />
         </button>
       </div>
+      </div>
+      {/* hidden file picker lives OUTSIDE the chat card/composer container
+          so iOS never treats typing as a multi-field form (accessory bar) */}
+      <input ref={fileRef} type="file" className="hidden" aria-hidden tabIndex={-1}
+        accept="image/*,.xlsx,.csv,.txt,.md,application/vnd.openxmlformats-officedocument.spreadsheetml.sheet,text/csv,text/plain"
+        onChange={(e) => { const f = e.target.files?.[0]; e.target.value = ''; if (f) void onFile(f); }} />
       {preview && <ImportPreview plan={preview.plan} fileName={preview.fileName} onClose={() => setPreview(null)} />}
     </div>
   );
@@ -2812,7 +2789,7 @@ function Settings({ s, onLock }: { s: HallState; onLock: () => void }) {
 
 /* ---------------- shell ---------------- */
 export default function App() {
-  useKeyboardViewport();
+  useKeyboardFlag();
   const s = useStore();
   const [phase, setPhase] = useState<'loading' | 'locked' | 'unlocked'>('loading');
   const [authStatus, setAuthStatus] = useState<AuthStatus | null>(null);

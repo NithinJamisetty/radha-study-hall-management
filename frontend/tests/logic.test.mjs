@@ -1260,10 +1260,11 @@ check('data attachment: csv context + seating import detection', () => {
     const css = fs.readFileSync('src/index.css', 'utf8');
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
-    assert.match(css, /\.chat-page \{[\s\S]*?height: max\(320px, calc\(min\(100dvh, var\(--vvh, 100dvh\)\) - 44px/); // compact chat header, clamped visual viewport, never collapses
+    assert.match(css, /\.chat-page \{[\s\S]*?height: calc\(100dvh - 44px - env\(safe-area-inset-top\)\);/); // pure dvh flex sizing, no viewport hacks
     assert.match(css, /padding-bottom: calc\(74px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav + raised orb
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
-    assert.match(app, /chat-bg relative flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
+    assert.match(app, /chat-card chat-bg flex flex-col flex-1 min-h-0 overflow-hidden/); // ONE card
+    assert.match(app, /chat-messages relative flex-1 overflow-y-auto overscroll-contain[\s\S]{0,80}min-h-0/);
     assert.match(app, /messagesRef\.current/); // scroll container, not page
     assert.doesNotMatch(app, /scrollIntoView/);
     assert.match(app, /max-w-\[140px\] lg:max-w-\[330px\]/); // empty illustration shrinks on mobile
@@ -1298,25 +1299,26 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /last\.offsetHeight > el\.clientHeight - 16/); // long reply: show its start
     assert.match(app, /requestAnimationFrame\(\(\) => scrollToLatest\('auto'\)\)/); // on open
     assert.match(app, /\[s\.chat\.length, busy, importOffer\]/); // on send/reply
-    assert.match(app, /visualViewport\?\.addEventListener\('resize', onResize\)/); // keyboard open
+    assert.match(app, /window\.addEventListener\('resize', onResize\)/); // keyboard/dvh resize re-pin
     assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest\('auto'\)/);
     // height budget: 44px header + slim hero + 44px composer + 56px nav
     // leaves >=65% of a 780px iPhone screen for messages
     assert.match(css, /- 44px - env\(safe-area-inset-top\)/);
-    assert.match(css, /@media \(min-width: 1024px\) \{[\s\S]*?\.chat-bg \{ min-height: min\(580px/); // taller desktop panel
+    assert.match(css, /@media \(min-width: 1024px\) \{[\s\S]*?\.chat-card \{ min-height: min\(580px/); // taller desktop card
   });
 
   check('mobile: iOS keyboard hides nav/chips, composer sits above keyboard', () => {
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
     const css = fs2.readFileSync('src/index.css', 'utf8');
-    // visualViewport tracking + focus detection drives body.keyboard-open
-    assert.match(app, /function useKeyboardViewport\(\)/);
-    assert.match(app, /window\.visualViewport/);
+    // focus detection only drives body.keyboard-open; sizing is CSS dvh
+    assert.match(app, /function useKeyboardFlag\(\)/);
+    assert.doesNotMatch(app, /visualViewport/); // no viewport height hacks (jump/ghosting)
+    assert.doesNotMatch(css, /--vvh/);
     assert.match(app, /addEventListener\('focusin'/);
     assert.match(app, /addEventListener\('focusout'/);
     assert.match(app, /classList\.toggle\('keyboard-open'/);
-    assert.match(app, /setProperty\('--vvh'/);
-    assert.match(app, /useKeyboardViewport\(\);/); // mounted at App root (all inputs)
+    assert.doesNotMatch(app, /--vvh/);
+    assert.match(app, /useKeyboardFlag\(\);/); // mounted at App root (all inputs)
     // nav + chips hide while typing, composer padding collapses to keyboard
     assert.match(css, /body\.keyboard-open \.mobile-bottom-nav \{ display: none !important; \}/);
     assert.match(css, /body\.keyboard-open \.chat-chips \{ display: none !important; \}/);
@@ -1325,7 +1327,7 @@ check('data attachment: csv context + seating import detection', () => {
     // height-only sizing (transform caused bubble ghosting on iOS)
     assert.match(css, /body\.keyboard-open\.chat-tab \.mobile-app-header \{ display: none !important; \}/);
     assert.match(app, /mobile-app-header lg:hidden sticky/);
-    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?height: max\(320px, min\(100dvh, var\(--vvh, 100dvh\)\)\);[\s\S]*?padding-top: calc\(env\(safe-area-inset-top\) \+ 8px\);/);
+    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?height: 100dvh;[\s\S]*?padding-top: calc\(env\(safe-area-inset-top\) \+ 8px\);/);
     assert.doesNotMatch(css, /--vv-offset-top/); // no transform compensation (ghosting)
     assert.doesNotMatch(app, /--vv-offset-top/);
     assert.match(css, /body\.keyboard-open \.msg-in-l[\s\S]*?animation: none !important;/); // no ghosting animations while typing
@@ -1335,11 +1337,15 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /enterKeyHint="send"/);
     assert.match(app, /autoComplete="off" autoCorrect="on" autoCapitalize="sentences"/);
     assert.match(app, /onKeyDown=\{\(e\) => \{ if \(e\.key === 'Enter'/);
-    assert.match(app, /classList\.contains\('chat-tab'\)[\s\S]{0,120}window\.scrollTo\(0, 0\)/); // pin document, no shove-up
+    assert.doesNotMatch(app, /window\.scrollTo\(0, 0\)/); // no scroll pinning hacks
     assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; overflow: hidden; \}/);
     assert.match(css, /body\.chat-tab #root \{ height: 100dvh; overflow: hidden; \}/);
     assert.match(app, /chat-chips flex gap-2/);
-    assert.match(app, /chat-composer flex gap-2/);
+    assert.match(app, /chat-composer flex items-center gap-2[^"]*border-t/); // composer = card footer below divider
+    // ONE box: card opens before messages, composer inside it, file input outside
+    assert.ok(app.indexOf('chat-card chat-bg') < app.indexOf('chat-messages relative'));
+    assert.ok(app.indexOf('chat-messages relative') < app.indexOf('chat-composer flex'));
+    assert.ok(app.indexOf('chat-composer flex') < app.indexOf('<input ref={fileRef} type="file" className="hidden" aria-hidden')); // hidden file input outside card
     // body scroll locked on chat tab: no page shove-up on keyboard open
     assert.match(app, /classList\.toggle\('chat-tab'/);
     assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/); // fixed body lock blanked iOS chat
@@ -1457,7 +1463,7 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(sw, /notification\.data/);
     assert.match(sw, /openWindow\(target\)/);
   });
-  check('viewport: vvh clamp never collapses chat', () => {
+  check('viewport: clamp helper kept, chat sizing is pure dvh', () => {
     assert.equal(viewport.clampVisualViewportHeight(500, 800), 500);
     assert.equal(viewport.clampVisualViewportHeight(120, 800), 800); // garbage tiny -> fallback
     assert.equal(viewport.clampVisualViewportHeight(null, 800), 800);
@@ -1465,7 +1471,7 @@ check('data attachment: csv context + seating import detection', () => {
     assert.equal(viewport.clampVisualViewportHeight(900, 800), 800); // never above layout
     assert.equal(viewport.clampVisualViewportHeight(300, 800), 300);
     const app = fs2.readFileSync('src/App.tsx', 'utf8');
-    assert.match(app, /clampVisualViewportHeight\(vv \? vv\.height : null, window\.innerHeight\)/);
+    assert.doesNotMatch(app, /clampVisualViewportHeight/); // chat no longer uses it
     assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest/); // re-pin latest after keyboard opens
     const css = fs2.readFileSync('src/index.css', 'utf8');
     assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/);
