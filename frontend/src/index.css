@@ -372,10 +372,10 @@ select.input { appearance: none; }
 .stagger > *:nth-child(7) { animation-delay: 330ms; }
 .stagger > *:nth-child(8) { animation-delay: 385ms; }
 .stagger > *:nth-child(n+9) { animation-delay: 430ms; }
-@keyframes msg-in-l { from { opacity: 0; transform: translate(-14px, 10px) scale(.97); } to { opacity: 1; transform: none; } }
-@keyframes msg-in-r { from { opacity: 0; transform: translate(14px, 10px) scale(.97); } to { opacity: 1; transform: none; } }
-.msg-in-l { animation: msg-in-l .42s cubic-bezier(.16,1,.3,1) backwards; }
-.msg-in-r { animation: msg-in-r .42s cubic-bezier(.16,1,.3,1) backwards; }
+@keyframes msg-in-l { from { opacity: 0; } to { opacity: 1; } }
+@keyframes msg-in-r { from { opacity: 0; } to { opacity: 1; } }
+.msg-in-l { animation: msg-in-l .25s ease-out backwards; }
+.msg-in-r { animation: msg-in-r .25s ease-out backwards; }
 @keyframes chip-in { from { opacity: 0; transform: translateY(8px) scale(.94); } to { opacity: 1; transform: none; } }
 .chip-in { animation: chip-in .45s cubic-bezier(.16,1,.3,1) backwards; }
 @keyframes avatar-bob { 0%,100% { transform: translateY(0) rotate(-1.5deg); } 50% { transform: translateY(-4px) rotate(1.5deg); } }
@@ -430,7 +430,7 @@ select.input { appearance: none; }
 @keyframes nav-indicator { from { transform: translateY(-50%) scaleY(.2); opacity: 0; } to { transform: translateY(-50%) scaleY(1); opacity: 1; } }
 .nav-indicator { animation: nav-indicator .35s cubic-bezier(.16,1,.3,1) backwards; }
 @keyframes typing-bubble { 0%,100% { transform: translateY(0); } 50% { transform: translateY(-2.5px); } }
-.typing-bubble { animation: typing-bubble 1.5s ease-in-out infinite; }
+
 .chat-bg {
   background:
     radial-gradient(420px 260px at 92% 0%, rgba(245,158,11,.16), transparent 62%),
@@ -593,3 +593,9 @@ body.keyboard-open .page-enter { animation: none !important; }
   .world-room { border-radius: 22px; }
   .chat-bg { font-size: 15px; }
 }
+
+/* Chat composer is contenteditable (avoids iOS form-accessory bar):
+   placeholder via :empty, 16px font stops focus auto-zoom. */
+.chat-editor { font-size: 16px; line-height: 1.35; max-height: 120px; cursor: text; -webkit-user-select: text; user-select: text; }
+.chat-editor:empty::before { content: attr(data-placeholder); color: #8ba398; pointer-events: none; }
+.chat-editor:focus { border-color: var(--accent); background: #fff; box-shadow: 0 0 0 4px var(--accent-soft), inset 0 2px 4px rgba(11,61,46,.04); }

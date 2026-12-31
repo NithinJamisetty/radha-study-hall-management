@@ -29,17 +29,68 @@ export function validateImage(image) {
   return null;
 }
 
-/** Build Gemini contents from history + message + optional image. */
+/** Build Gemini contents from history + message + optional image.
+ * Gemini requires contents to START with a user turn and strictly
+ * alternate user/model. Raw chat history breaks both: a -12 slice can
+ * start with a bot reply, and the client stores the just-sent user
+ * message before calling us, so appending it again made two user turns
+ * in a row -> Gemini 400 -> the bot's dead-end fallback every time.
+ * Normalise: drop empties, drop leading model turns, merge consecutive
+ * same-role turns, and drop a trailing history turn identical to the
+ * new message. */
 export function buildContents({ history = [], message = '', image = null }) {
+  const turns = [];
+  for (const h of history) {
+    const text = String(h?.text || '').trim().slice(0, 2000);
+    if (!text) continue;
+    const role = h.role === 'assistant' || h.role === 'model' || h.role === 'bot' ? 'model' : 'user';
+    if (!turns.length && role === 'model') continue; // must start with user
+    if (turns.length && turns[turns.length - 1].role === role) {
+      const prev = turns[turns.length - 1].parts[0];
+      if (prev.text.trim() !== text) prev.text += '\n' + text;
+    } else {
+      turns.push({ role, parts: [{ text }] });
+    }
+  }
+  const msg = String(message || '').trim();
+  const last = turns[turns.length - 1];
+  if (last?.role === 'user' && last.parts[0].text.trim() === msg) turns.pop();
   const parts = [{ text: message }];
   if (image) parts.push({ inlineData: { mimeType: image.mime, data: image.base64 } });
-  return [
-    ...history.map((h) => ({
-      role: h.role === 'assistant' ? 'model' : 'user',
-      parts: [{ text: String(h.text || '').slice(0, 2000) }],
-    })),
-    { role: 'user', parts },
-  ];
+  if (turns.length && turns[turns.length - 1].role === 'user') {
+    turns[turns.length - 1].parts.push(...parts);
+    return turns;
+  }
+  return [...turns, { role: 'user', parts }];
+}
+
+async function callGemini(model, apiKey, system, contents, image) {
+  const res = await fetch(
+    `https://generativelanguage.googleapis.com/v1beta/models/${model}:generateContent`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
+      body: JSON.stringify({
+        ...(system ? { systemInstruction: { parts: [{ text: system }] } } : {}),
+        contents,
+        generationConfig: {
+          temperature: 0.7,
+          maxOutputTokens: image ? 1600 : 1200,
+          // 2.5 Flash thinks by default and thinking tokens eat the
+          // output cap, which can return an empty reply. Chat replies
+          // do not need thinking.
+          thinkingConfig: { thinkingBudget: 0 },
+        },
+      }),
+    }
+  );
+  if (!res.ok) return { ok: false, status: res.status };
+  const data = await res.json();
+  const text = (data.candidates?.[0]?.content?.parts || [])
+    .map((part) => part.text || '')
+    .join('')
+    .trim();
+  return text ? { ok: true, text, model } : { ok: false, status: 0, empty: true };
 }
 
 export default async (req) => {
@@ -80,33 +131,24 @@ export default async (req) => {
   }
 
   const contents = buildContents({ history, message, image });
+  const models = [...new Set([MODEL, 'gemini-2.5-flash-lite', 'gemini-2.0-flash'])];
 
   try {
-    const res = await fetch(
-      `https://generativelanguage.googleapis.com/v1beta/models/${MODEL}:generateContent`,
-      {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json', 'x-goog-api-key': apiKey },
-        body: JSON.stringify({
-          systemInstruction: { parts: [{ text: system }] },
-          contents,
-          generationConfig: { temperature: 0.7, maxOutputTokens: image ? 1200 : 800 },
-        }),
+    let lastStatus = 0;
+    for (const model of models) {
+      let r = await callGemini(model, apiKey, system, contents, image);
+      if (!r.ok && r.status === 400 && contents.length > 1) {
+        // History shape rejected for any reason: retry once, message only.
+        r = await callGemini(model, apiKey, system,
+          buildContents({ message, image }), image);
       }
-    );
-
-    if (!res.ok) {
-      return jsonRes(502, { error: 'gemini_error', status: res.status });
+      if (r.ok) return jsonRes(200, { reply: r.text, model: r.model });
+      lastStatus = r.status;
+      // Only a missing/unavailable model is worth trying the next one;
+      // auth/quota errors would fail identically on every model.
+      if (r.status !== 404 && r.status !== 400 && !r.empty) break;
     }
-
-    const data = await res.json();
-    const text = (data.candidates?.[0]?.content?.parts || [])
-      .map((p) => p.text || '')
-      .join('')
-      .trim();
-
-    if (!text) return jsonRes(502, { error: 'empty_reply' });
-    return jsonRes(200, { reply: text, model: MODEL });
+    return jsonRes(502, { error: 'gemini_error', status: lastStatus });
   } catch (err) {
     return jsonRes(502, { error: 'gemini_unreachable' });
   }

@@ -58,7 +58,7 @@ check('admission to occupied seat is refused honestly', () => {
 // 4. data answers match the store exactly
 check('student count answer is derived, not invented', () => {
   const r = bot.handleLocally('students entha mandi unnaru?');
-  assert.match(r.reply, /1 active students/);
+  assert.match(r.reply, /1 member in total \(1 active student\)/);
   assert.doesNotMatch(r.reply, /\*/);
 });
 check('pending fee list is exact', () => {
@@ -367,6 +367,35 @@ check('bot replies are in English', () => {
     assert.ok(r, `no reply for ${q}`);
     assert.doesNotMatch(r.reply, markers, `Telugu marker in reply to "${q}": ${r.reply}`);
   }
+});
+
+check('bot members/people count = students with AC/Non-AC split', () => {
+  store.__resetStore(); store.getState();
+  bot.handleLocally('Kavya female AC-12 seat ki join ayindi, fee 1500');
+  bot.handleLocally('Ravi abbayi NA-05 seat ki join ayadu, fee 1000');
+  for (const q of ['how many members are there', 'how many people are there?',
+                   'how many persons', 'members entha', 'entha mandi unnaru',
+                   'how many students are there?']) {
+    const r = bot.handleLocally(q);
+    assert.ok(r, `no reply for ${q}`);
+    assert.match(r.reply, /2 members in total \(2 active students\)/, q);
+    assert.match(r.reply, /AC: 1 student /, q);
+    assert.match(r.reply, /Non-AC: 1 student /, q);
+    assert.doesNotMatch(r.reply, /good answer/, q);
+  }
+});
+check('bot casual chat never dead-ends (em chestunav / what are you doing)', () => {
+  for (const q of ['em chestunav', 'em chestunnav', 'what are you doing',
+                   'busy na', 'how are you']) {
+    const r = bot.handleLocally(q);
+    assert.ok(r, `no reply for ${q}`);
+    assert.match(r.reply, /looking after your hall/, q);
+    assert.match(r.reply, /2 students are enrolled/, q);
+    assert.match(r.reply, /seats are empty/, q);
+    assert.doesNotMatch(r.reply, /good answer/, q);
+  }
+  assert.match(bot.handleLocally('thank you').reply, /Anytime/);
+  assert.match(bot.handleLocally('good night').reply, /Good night/);
 });
 
 // 14. Server-side auth: one fixed setup in the cloud doc (auth.mjs handler
@@ -739,9 +768,30 @@ check('image payload validation + Gemini part shaping', () => {
       message: 'read this receipt',
       image: { base64: tiny, mime: 'image/png' },
     });
-    assert.equal(contents[0].role, 'model');
-    assert.equal(contents[1].parts[0].text, 'read this receipt');
-    assert.deepEqual(contents[1].parts[1], { inlineData: { mimeType: 'image/png', data: tiny } });
+    // Gemini: contents must start with user and alternate roles.
+    assert.equal(contents[0].role, 'user');
+    assert.equal(contents[0].parts[0].text, 'read this receipt');
+    assert.deepEqual(contents[0].parts[1], { inlineData: { mimeType: 'image/png', data: tiny } });
+    // Just-sent message already in history + consecutive roles merge.
+    const dup = ai.buildContents({
+      history: [
+        { role: 'bot', text: 'old reply' },
+        { role: 'user', text: 'em chestunav' },
+        { role: 'user', text: 'em chestunav' },
+      ],
+      message: 'em chestunav',
+    });
+    assert.deepEqual(dup.map((c) => c.role), ['user']);
+    assert.equal(dup[0].parts[0].text, 'em chestunav');
+    const alt = ai.buildContents({
+      history: [
+        { role: 'user', text: 'hi' }, { role: 'assistant', text: 'hello' },
+        { role: 'assistant', text: 'again' }, { role: 'user', text: '' },
+      ],
+      message: 'what are you doing',
+    });
+    assert.deepEqual(alt.map((c) => c.role), ['user', 'model', 'user']);
+    assert.match(alt[1].parts[0].text, /hello\nagain/);
     const textOnly = ai.buildContents({ message: 'hello' });
     assert.equal(textOnly[0].parts.length, 1);
   });
@@ -1299,8 +1349,13 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /last\.offsetHeight > el\.clientHeight - 16/); // long reply: show its start
     assert.match(app, /requestAnimationFrame\(\(\) => scrollToLatest\('auto'\)\)/); // on open
     assert.match(app, /\[s\.chat\.length, busy, importOffer\]/); // on send/reply
-    assert.match(app, /window\.addEventListener\('resize', onResize\)/); // keyboard/dvh resize re-pin
-    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest\('auto'\)/);
+    assert.doesNotMatch(app, /addEventListener\('resize'/); // no resize re-pins (visible jumps)
+    assert.doesNotMatch(app, /450\);|650\);/); // no settle re-pin timeouts
+    assert.match(app, /ONE smooth scroll per change/);
+    assert.match(css, /@keyframes msg-in-l \{ from \{ opacity: 0; \}/); // fade only, no push
+    assert.match(app, /minHeight: 52, minWidth: 72/); // typing bubble reserves reply space
+    assert.match(app, /DeepuuAvatar size=\{26\} subtle mood="thinking"/); // same avatar as reply
+    assert.match(app, /onFocus=\{\(\) => \{[\s\S]{0,160}scrollToLatest\('smooth'\)/); // one focus scroll
     // height budget: 44px header + slim hero + 44px composer + 56px nav
     // leaves >=65% of a 780px iPhone screen for messages
     assert.match(css, /- 44px - env\(safe-area-inset-top\)/);
@@ -1334,9 +1389,17 @@ check('data attachment: csv context + seating import detection', () => {
     // composer is NOT a <form>: iOS shows prev/next/done accessory bar for
     // multi-field forms; single text input with enterkeyhint instead
     assert.doesNotMatch(app, /<form className="chat-composer/);
+    // contenteditable composer: no iOS form-accessory (green) bar
+    assert.doesNotMatch(app, /<input type="text" name="deepuu-message"/);
+    assert.match(app, /contentEditable=\{!busy && !reading\}/);
+    assert.match(app, /role="textbox" aria-multiline="true" aria-label="Message deepuu"/);
+    assert.match(app, /data-placeholder=/);
+    assert.match(css, /\.chat-editor:empty::before \{ content: attr\(data-placeholder\);/);
+    assert.match(css, /\.chat-editor \{ font-size: 16px;/); // no iOS focus zoom
+    assert.match(app, /getData\('text\/plain'\)/); // paste plain text only
     assert.match(app, /enterKeyHint="send"/);
-    assert.match(app, /autoComplete="off" autoCorrect="on" autoCapitalize="sentences"/);
-    assert.match(app, /onKeyDown=\{\(e\) => \{ if \(e\.key === 'Enter'/);
+    assert.match(app, /autoCapitalize="sentences" autoCorrect="on"/);
+    assert.match(app, /if \(e\.key === 'Enter' && !e\.shiftKey/);
     assert.doesNotMatch(app, /window\.scrollTo\(0, 0\)/); // no scroll pinning hacks
     assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; overflow: hidden; \}/);
     assert.match(css, /body\.chat-tab #root \{ height: 100dvh; overflow: hidden; \}/);

@@ -164,6 +164,25 @@ export function handleLocally(rawText: string): BotReply | null {
     };
   }
 
+  // Casual chat: never dead-end on friendly questions
+  if (/(em chestun|emi chestun|enti chestun|what are you doing|what r u doing|busy na|busy aa|are you busy|how are you|ela unnav|ela unnaru)/.test(lower)) {
+    const a = st.todayAttendance;
+    const present = Math.max(a.morning, a.afternoon, a.evening);
+    return {
+      reply: `Just looking after your hall${name(s)} 😊 ${st.totalStudents} students are enrolled, ${present} marked present today so far, and ${st.empty} seats are empty. Tell me if you want fees, attendance, seating or anything else checked.`,
+      changed: false,
+    };
+  }
+  if (/^(thanks|thank you|dhanyavadalu|super|great|nice|good job)\b/.test(lower) && text.length < 60) {
+    return { reply: `Anytime${name(s)} 😊 I am here whenever you need the hall checked or updated.`, changed: false };
+  }
+  if (/^(bye|good night|goodnight|padukunta|velthunna)\b/.test(lower) && text.length < 60) {
+    return { reply: `Good night${name(s)} 🌙 I will keep an eye on the hall. Rest well!`, changed: false };
+  }
+  if (/^(good morning|good afternoon|good evening)\b/.test(lower) && text.length < 60) {
+    return { reply: `Hello${name(s)} 👋 ${st.totalStudents} students enrolled and ${st.empty} seats empty right now. What shall we check first?`, changed: false };
+  }
+
   // Excel bulk upload help
   if (/(excel|sheet upload|bulk)/.test(lower)) {
     return {
@@ -412,7 +431,7 @@ export function handleLocally(rawText: string): BotReply | null {
   }
 
   /* -------- exact data answers -------- */
-  if (isQuestion(lower) || /(entha|enni|eni\b|how many|how much|chair|seating|non[- ]?ac|ammayi|ammai|abbayi|abbai|female|male|gender)/.test(lower)) {
+  if (isQuestion(lower) || /(entha|enni|eni\b|how many|how much|chair|seating|non[- ]?ac|ammayi|ammai|abbayi|abbai|female|male|gender|members?|people|persons?)/.test(lower)) {
     if (/(female|male|ammayi|ammai|abbayi|abbai|gender)/.test(lower)) {
       const asked = genderIn(lower);
       const both = /female/.test(lower) && /\bmale\b/.test(lower.replace(/female/g, ''));
@@ -464,9 +483,11 @@ export function handleLocally(rawText: string): BotReply | null {
         changed: false,
       };
     }
-    if (/(student|admission|occupancy|entha mandi)/.test(lower)) {
+    if (/(student|members?|people|persons?|admission|occupancy|entha mandi|mandi unnaru)/.test(lower)) {
+      const acStudents = s.seats.filter((x) => x.zone === 'AC').reduce((n, x) => n + (x.student ? 1 : 0) + (x.student2 ? 1 : 0), 0);
+      const naStudents = st.totalStudents - acStudents;
       return {
-        reply: `There are ${st.totalStudents} active students${name(s)} (AC seats ${st.acOccupied}/${st.acTotal}, Non-AC seats ${st.naOccupied}/${st.naTotal}). New admissions today: ${st.todayAdmissions}. Empty seats: ${st.empty}.`,
+        reply: `There ${st.totalStudents === 1 ? 'is' : 'are'} ${st.totalStudents} member${st.totalStudents === 1 ? '' : 's'} in total (${st.totalStudents} active student${st.totalStudents === 1 ? '' : 's'})${name(s)} — AC: ${acStudents} student${acStudents === 1 ? '' : 's'} (${st.acOccupied}/${st.acTotal} seats occupied), Non-AC: ${naStudents} student${naStudents === 1 ? '' : 's'} (${st.naOccupied}/${st.naTotal} seats occupied). New admissions today: ${st.todayAdmissions}. Empty seats: ${st.empty}.`,
         changed: false,
       };
     }
@@ -501,6 +522,7 @@ export async function chat(rawText: string, attachment?: ChatAttachment): Promis
   }
 
   const s = getState();
+  const st = deriveStats(s);
   const question = rawText.trim() || (attachment?.image
     ? 'Please read this image carefully and tell me what it shows. If it is a fee receipt, seating chart, notice or list, pull out the names, amounts, dates and seat numbers.'
     : 'Please read the attached file and summarise what it contains. Point out anything important for the study hall.');
@@ -544,7 +566,7 @@ export async function chat(rawText: string, attachment?: ChatAttachment): Promis
     };
   }
   return {
-    reply: `I understand${name(s)}, but I don't have a good answer for that right now 🙈 Ask me about students, fees or attendance, or tell me an admission, fee or repair update and I'll record it.`,
+    reply: `I am here${name(s)} 😊 I could not reach my AI brain for that one, but I can still help from live hall data: ${st.totalStudents} students enrolled, ${st.empty} seats empty, ${inr(st.todayFees.total)} collected today. Ask me about members, seats, fees or attendance, or tell me an admission, fee or repair update and I will record it.`,
     changed: false,
   };
 }

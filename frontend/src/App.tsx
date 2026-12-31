@@ -1835,6 +1835,7 @@ function Chat({ s }: { s: HallState }) {
   const endRef = useRef<HTMLDivElement>(null);
   const messagesRef = useRef<HTMLDivElement>(null);
   const fileRef = useRef<HTMLInputElement>(null);
+  const editorRef = useRef<HTMLDivElement>(null);
   const st = deriveStats(s);
   // Keep the latest message fully visible without manual scrolling: scroll to
   // the very bottom, unless the newest message is taller than the viewport —
@@ -1850,30 +1851,23 @@ function Chat({ s }: { s: HallState }) {
       el.scrollTo({ top: el.scrollHeight, behavior });
     }
   };
-  // On open: jump straight to the latest message (instant, then once more
-  // after layout/fonts settle so nothing is left below the fold).
+  // On open: one instant jump to the latest message.
   useEffect(() => {
-    scrollToLatest('auto');
     const raf = requestAnimationFrame(() => scrollToLatest('auto'));
-    const t = window.setTimeout(() => scrollToLatest('auto'), 350);
-    return () => { cancelAnimationFrame(raf); window.clearTimeout(t); };
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
-  // On send / reply / typing / import offer: follow the conversation.
+  // On send / typing / reply: ONE smooth scroll per change. The typing
+  // bubble occupies the reply's place in flow, so when the reply swaps
+  // in, previous bubbles do not re-layout and no settle re-pins are
+  // needed (those repeated jumps were the visible layout shift).
+  const firstChatRender = useRef(true);
   useEffect(() => {
-    scrollToLatest('smooth');
-    const t = window.setTimeout(() => scrollToLatest('auto'), 450);
-    return () => window.clearTimeout(t);
+    if (firstChatRender.current) { firstChatRender.current = false; return; }
+    const raf = requestAnimationFrame(() => scrollToLatest('smooth'));
+    return () => cancelAnimationFrame(raf);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [s.chat.length, busy, importOffer]);
-  // Keyboard open/close and rotation resize the dvh layout: re-pin the
-  // latest message so it is never stranded below the composer.
-  useEffect(() => {
-    const onResize = () => window.setTimeout(() => scrollToLatest('auto'), 120);
-    window.addEventListener('resize', onResize);
-    return () => window.removeEventListener('resize', onResize);
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [busy, importOffer]);
 
   async function onFile(f: File) {
     setReading(true);
@@ -1890,7 +1884,7 @@ function Chat({ s }: { s: HallState }) {
     const att = text === undefined ? attachment : null;
     const msg = (text ?? input).trim();
     if ((!msg && !att) || busy) return;
-    setInput(''); setAttachment(null); setBusy(true);
+    setInput(''); if (editorRef.current) editorRef.current.textContent = ''; setAttachment(null); setBusy(true);
     const displayText = msg || (att?.kind === 'image' ? 'Please read this picture' : `Please read ${att?.name}`);
     update((d) => {
       d.chat.push({
@@ -2039,9 +2033,10 @@ function Chat({ s }: { s: HallState }) {
           </div>
         )}
         {busy && (
-          <div className="flex items-end gap-2 msg-in-l">
-            <DeepuuAvatar size={40} mood="thinking" />
-            <span className="glass-layer typing-bubble rounded-[22px] rounded-bl-md px-4 py-3.5 flex items-center gap-1.5" aria-label="deepuu is typing">
+          <div className="flex items-end gap-1.5 sm:gap-2 msg-in-l" aria-label="deepuu is typing">
+            <span className="shrink-0 self-end"><DeepuuAvatar size={26} subtle mood="thinking" /></span>
+            <span className="glass-layer rounded-[22px] rounded-bl-md px-2.5 py-1.5 lg:px-4 lg:py-3 flex items-center gap-1.5"
+              style={{ minHeight: 52, minWidth: 72 }}>
               <span className="typing-dot" /><span className="typing-dot" /><span className="typing-dot" />
             </span>
           </div>
@@ -2091,14 +2086,32 @@ function Chat({ s }: { s: HallState }) {
           disabled={busy || reading} onClick={() => fileRef.current?.click()}>
           <Paperclip className={`w-5 h-5 ${reading ? 'animate-pulse' : ''}`} />
         </button>
-        <input type="text" name="deepuu-message" autoComplete="off" autoCorrect="on" autoCapitalize="sentences" spellCheck enterKeyHint="send"
-          className="input !rounded-full !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0"
-          placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
-          value={input} onChange={(e) => setInput(e.target.value)} aria-label="Message deepuu"
-          onKeyDown={(e) => { if (e.key === 'Enter' && !e.nativeEvent.isComposing) { e.preventDefault(); void send(); } }}
+        {/* contenteditable, not <input>: WKWebView shows the green
+            prev/next/done form-accessory bar above the keyboard for
+            form fields, but not for contenteditable. */}
+        <div ref={editorRef} contentEditable={!busy && !reading} suppressContentEditableWarning
+          role="textbox" aria-multiline="true" aria-label="Message deepuu"
+          data-placeholder={attachment ? 'Ask about this file… (or just send)' : 'Message deepuu…'}
+          autoCapitalize="sentences" autoCorrect="on" spellCheck enterKeyHint="send"
+          className="input chat-editor !rounded-[24px] !min-h-[44px] sm:!min-h-[54px] !px-4 sm:!px-5 shadow-soft min-w-0 flex-1 overflow-y-auto whitespace-pre-wrap break-words [overflow-wrap:anywhere]"
+          onInput={(e) => {
+            const el = e.currentTarget;
+            const text = el.innerText.replace(/\u00a0/g, ' ');
+            if (!text.trim()) { el.innerHTML = ''; setInput(''); }
+            else setInput(text);
+          }}
+          onPaste={(e) => {
+            e.preventDefault();
+            const text = e.clipboardData.getData('text/plain');
+            document.execCommand('insertText', false, text);
+          }}
+          onKeyDown={(e) => {
+            if (e.key === 'Enter' && !e.shiftKey && !e.nativeEvent.isComposing) {
+              e.preventDefault(); void send();
+            }
+          }}
           onFocus={() => {
-            window.setTimeout(() => scrollToLatest('auto'), 300);
-            window.setTimeout(() => scrollToLatest('auto'), 650);
+            window.setTimeout(() => scrollToLatest('smooth'), 350);
           }} />
         <button type="button" onClick={() => void send()} className="btn-primary btn-shine !rounded-full !p-0 w-[44px] h-[44px] sm:w-[54px] sm:h-[54px] !min-h-[44px] sm:!min-h-[54px] shrink-0 shadow-orb"
           disabled={busy || reading || (!input.trim() && !attachment)} aria-label="Send message">
