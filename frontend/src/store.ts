@@ -242,8 +242,19 @@ export function normalizeChatMessages(raw: unknown, fallbackMs = Date.now()): Ch
       : fallbackMs - (rows.length - idx) * 1000;
   });
   const seen = new Set<string>();
-  return rows
-    .sort((a, b) => (a.ms! - b.ms!) || (a.i - b.i))
+  // Dedupe identical bot messages (duplicate greetings from migration /
+  // multi-device sync / stale-cache double runs) within 10 minutes.
+  const sorted = rows.sort((a, b) => (a.ms! - b.ms!) || (a.i - b.i));
+  const deduped: typeof sorted = [];
+  for (const row of sorted) {
+    const norm = row.text.trim().replace(/\s+/g, ' ').toLowerCase();
+    const dup = row.role === 'bot' && deduped.some((d) =>
+      d.role === 'bot' &&
+      d.text.trim().replace(/\s+/g, ' ').toLowerCase() === norm &&
+      Math.abs(row.ms! - d.ms!) <= 10 * 60 * 1000);
+    if (!dup) deduped.push(row);
+  }
+  return deduped
     .slice(-120)
     .map((row) => {
       let id = row.id;

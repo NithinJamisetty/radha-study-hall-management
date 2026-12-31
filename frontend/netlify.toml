@@ -1,0 +1,59 @@
+# Netlify Configuration for Radha Study Hall Management
+# This informs Netlify of the base directory, build command, functions directory, and publish directory
+
+[build]
+  base = "."
+  publish = "dist"
+  command = "npm run build"
+  functions = "netlify/functions"
+
+[functions]
+  node_bundler = "esbuild"
+
+[build.environment]
+  NODE_VERSION = "20"
+
+# Route auth, cloud DB, and Web Push API calls directly to Netlify Serverless Functions
+[[redirects]]
+  from = "/api/auth/*"
+  to = "/.netlify/functions/auth/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/cloud/*"
+  to = "/.netlify/functions/cloud/:splat"
+  status = 200
+  force = true
+
+[[redirects]]
+  from = "/api/push/*"
+  to = "/.netlify/functions/push/:splat"
+  status = 200
+  force = true
+
+# Redirect all other routing to index.html for React SPA
+[[redirects]]
+  from = "/*"
+  to = "/index.html"
+  status = 200
+
+[[headers]]
+  for = "/sw.js"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/index.html"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/"
+  [headers.values]
+    Cache-Control = "no-cache, no-store, must-revalidate"
+
+[[headers]]
+  for = "/assets/*"
+  [headers.values]
+    Cache-Control = "public, max-age=31536000, immutable"

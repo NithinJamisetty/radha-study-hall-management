@@ -1,4 +1,4 @@
-const CACHE_NAME = 'studyhall-pwa-v7';
+const CACHE_NAME = 'studyhall-assets-v8';
 
 let autoAlertsEnabled = true;
 let scheduledMessages = {};
@@ -10,18 +10,48 @@ self.addEventListener('install', () => {
 });
 
 self.addEventListener('activate', (event) => {
-  event.waitUntil(self.clients.claim());
+  // Delete ALL old caches (v1/v2/v3 mixes served stale app shells).
+  event.waitUntil(
+    caches.keys()
+      .then((keys) => Promise.all(keys.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k))))
+      .then(() => self.clients.claim())
+  );
 });
 
 self.addEventListener('fetch', (event) => {
-  if (
-    event.request.url.includes('/api/') ||
-    event.request.url.includes('/.netlify/functions/')
-  ) {
+  const req = event.request;
+  if (req.method !== 'GET') return;
+  const url = new URL(req.url);
+  if (url.origin !== self.location.origin) return;
+  // Never cache API / functions / service worker itself.
+  if (url.pathname.startsWith('/api/') || url.pathname.startsWith('/.netlify/functions/') || url.pathname === '/sw.js') return;
+  // Navigation / HTML: network-first, NEVER serve cached index.
+  if (req.mode === 'navigate' || url.pathname === '/' || url.pathname.endsWith('.html')) {
+    event.respondWith(fetch(req, { cache: 'no-store' }));
     return;
   }
+  // Hashed build assets only: cache-first (immutable filenames).
+  if (url.pathname.startsWith('/assets/')) {
+    event.respondWith(
+      caches.match(req).then((hit) => hit || fetch(req).then((res) => {
+        if (res.ok) {
+          const copy = res.clone();
+          caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+        }
+        return res;
+      }))
+    );
+    return;
+  }
+  // Everything else (icons/images/manifest): network-first, cache fallback.
   event.respondWith(
-    fetch(event.request).catch(() => caches.match(event.request))
+    fetch(req).then((res) => {
+      if (res.ok) {
+        const copy = res.clone();
+        caches.open(CACHE_NAME).then((c) => c.put(req, copy));
+      }
+      return res;
+    }).catch(() => caches.match(req))
   );
 });
 

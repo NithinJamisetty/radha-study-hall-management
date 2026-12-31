@@ -148,8 +148,24 @@
 
     <script>
       if ('serviceWorker' in navigator) {
+        // New SW takes over -> reload once so no old/new mix runs.
+        var swReloaded = false;
+        navigator.serviceWorker.addEventListener('controllerchange', function () {
+          if (swReloaded) return;
+          try {
+            if (sessionStorage.getItem('radha-sw-reloaded')) return;
+            sessionStorage.setItem('radha-sw-reloaded', '1');
+          } catch (e) {}
+          swReloaded = true;
+          window.location.reload();
+        });
         window.addEventListener('load', () => {
-          navigator.serviceWorker.register('/sw.js').then((reg) => {
+          setTimeout(function () { try { sessionStorage.removeItem('radha-sw-reloaded'); } catch (e) {} }, 10000);
+          navigator.serviceWorker.register('/sw.js', { updateViaCache: 'none' }).then((reg) => {
+            reg.update().catch(() => {});
+            document.addEventListener('visibilitychange', function () {
+              if (document.visibilityState === 'visible') reg.update().catch(() => {});
+            });
             if ('periodicSync' in reg) {
               reg.periodicSync.register('jarvis-hourly-alerts', { minInterval: 60 * 60 * 1000 }).catch(() => {});
             }

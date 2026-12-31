@@ -1541,4 +1541,38 @@ check('data attachment: csv context + seating import detection', () => {
   });
 
 
+check('cache: SW network-first HTML, deletes old caches, headers no-cache', () => {
+  const sw = fs2.readFileSync('public/sw.js', 'utf8');
+  assert.match(sw, /studyhall-assets-v8/);
+  assert.match(sw, /skipWaiting/);
+  assert.match(sw, /clients\.claim/);
+  assert.match(sw, /caches\.delete/);
+  assert.match(sw, /mode === 'navigate'/);
+  assert.match(sw, /cache: 'no-store'/);
+  assert.match(sw, /startsWith\('\/assets\/'\)/);
+  const html = fs2.readFileSync('index.html', 'utf8');
+  assert.match(html, /controllerchange/);
+  assert.match(html, /radha-sw-reloaded/);
+  assert.match(html, /reg\.update\(\)/);
+  const headers = fs2.readFileSync('public/_headers', 'utf8');
+  assert.match(headers, /\/sw\.js[\s\S]*no-cache/);
+  assert.match(headers, /\/assets\/\*[\s\S]*immutable/);
+  const toml = fs2.readFileSync('netlify.toml', 'utf8');
+  assert.match(toml, /for = "\/sw\.js"/);
+  assert.match(toml, /immutable/);
+  const main = fs2.readFileSync('src/main.tsx', 'utf8');
+  assert.match(main, /ErrorBoundary/);
+  assert.match(main, /Reload app/);
+});
+check('chat: duplicate bot greetings deduped within 10 minutes', () => {
+  const t = Date.now();
+  const out = store.normalizeChatMessages([
+    { id: 'a', role: 'bot', text: 'Hey Deepthi! I am deepuu.', at: new Date(t).toISOString() },
+    { id: 'b', role: 'bot', text: 'Hey Deepthi! I am deepuu.', at: new Date(t + 60000).toISOString() },
+    { id: 'c', role: 'user', text: 'hi', at: new Date(t + 120000).toISOString() },
+    { id: 'd', role: 'bot', text: 'Hey Deepthi! I am deepuu.', at: new Date(t + 20 * 60000).toISOString() },
+  ]);
+  assert.equal(out.length, 3);
+});
+
 console.log(`\nAll ${passed} checks passed.`);
