@@ -1261,12 +1261,12 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /chat-shell flex flex-col min-h-0/);
     assert.doesNotMatch(app, /100dvh-215px/); // old overflowing fixed height gone
     assert.match(css, /\.chat-page \{[\s\S]*?height: max\(320px, calc\(min\(100dvh, var\(--vvh, 100dvh\)\) - 44px/); // compact chat header, clamped visual viewport, never collapses
-    assert.match(css, /padding-bottom: calc\(56px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav
+    assert.match(css, /padding-bottom: calc\(74px \+ env\(safe-area-inset-bottom\)\);/); // composer clears nav + raised orb
     assert.match(css, /\.chat-shell \{ flex: 1; min-height: 0; \}/);
     assert.match(app, /chat-bg relative flex-1 overflow-y-auto overscroll-contain[\s\S]{0,120}min-h-0/);
     assert.match(app, /messagesRef\.current/); // scroll container, not page
     assert.doesNotMatch(app, /scrollIntoView/);
-    assert.match(app, /max-w-\[210px\] sm:max-w-\[330px\]/); // empty illustration shrinks on mobile
+    assert.match(app, /max-w-\[140px\] lg:max-w-\[330px\]/); // empty illustration shrinks on mobile
     assert.match(app, /tab === 'chat' \? 'chat-page/); // chat tab gets viewport-fit wrapper
   });
 }
@@ -1280,12 +1280,18 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /tab !== 'chat' && \([\s\S]{0,80}col-span-3 order-last flex gap-1\.5/); // no chips row on chat
     assert.match(app, /tab === 'chat' \? 'py-1' : 'py-2'/);
     assert.match(app, /LogoMark size=\{tab === 'chat' \? 28 : 36\}/);
-    // slim deepuu hero + chips only before first message
-    assert.match(app, /chat-hero[^"]*px-3\.5 py-1 /);
+    // deepuu animation hero is desktop-only: removed on mobile (<lg)
+    // so messages gain the space; chips only before first message
+    assert.match(app, /chat-hero[^"]*hidden lg:flex/);
+    assert.match(css, /@media \(max-width: 1023px\) \{[\s\S]*?\.chat-hero \{ display: none !important; \}/);
     assert.match(app, /DeepuuAvatar size=\{34\} bob interactive/);
     assert.match(app, /s\.chat\.length === 0 && \(\s*<div className="chat-chips/);
     // compact bubbles so more of the message fits
-    assert.match(app, /max-w-\[86%\][^"]*px-3 py-2[^"]*text-\[14\.5px\]/);
+    assert.match(app, /max-w-\[78%\][^"]*px-2\.5 py-1\.5[^"]*text-\[14px\]/);
+    assert.match(app, /DeepuuAvatar size=\{26\} subtle/); // small inline avatar, no overlap
+    assert.match(css, /body\.chat-tab \.mobile-bottom-nav button \{ min-height: 40px !important; \}/); // slim nav on chat
+    assert.match(css, /body\.chat-tab \.mobile-bottom-nav \.nav-orb \{[\s\S]*?width: 36px; height: 36px; margin-top: -6px;/);
+    assert.match(app, /nav-orb -mt-3 w-\[44px\] h-\[44px\]/);
     // auto-scroll: helper, mount jump, send/reply follow, keyboard re-pin
     assert.match(app, /const scrollToLatest = /);
     assert.match(app, /data-chat-last=\{i === s\.chat\.length - 1/);
@@ -1314,13 +1320,22 @@ check('data attachment: csv context + seating import detection', () => {
     // nav + chips hide while typing, composer padding collapses to keyboard
     assert.match(css, /body\.keyboard-open \.mobile-bottom-nav \{ display: none !important; \}/);
     assert.match(css, /body\.keyboard-open \.chat-chips \{ display: none !important; \}/);
-    assert.match(css, /body\.keyboard-open \.chat-page \{[\s\S]*?padding-bottom: 8px;/);
+    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?padding-bottom: 8px;/);
+    // typing: app header hides, chat owns full visual viewport, iOS
+    // visual-viewport pan is compensated so composer docks above keyboard
+    assert.match(css, /body\.keyboard-open\.chat-tab \.mobile-app-header \{ display: none !important; \}/);
+    assert.match(app, /mobile-app-header lg:hidden sticky/);
+    assert.match(css, /body\.keyboard-open\.chat-tab \.chat-page \{[\s\S]*?height: max\(320px, min\(100dvh, var\(--vvh, 100dvh\)\)\);[\s\S]*?transform: translateY\(var\(--vv-offset-top, 0px\)\);/);
+    assert.match(app, /setProperty\('--vv-offset-top'/);
+    assert.match(app, /classList\.contains\('chat-tab'\)[\s\S]{0,120}window\.scrollTo\(0, 0\)/); // pin document, no shove-up
+    assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; overflow: hidden; \}/);
+    assert.match(css, /body\.chat-tab #root \{ height: 100dvh; overflow: hidden; \}/);
     assert.match(app, /chat-chips flex gap-2/);
     assert.match(app, /chat-composer flex gap-2/);
     // body scroll locked on chat tab: no page shove-up on keyboard open
     assert.match(app, /classList\.toggle\('chat-tab'/);
     assert.doesNotMatch(css, /body\.chat-tab \{[^}]*position: fixed/); // fixed body lock blanked iOS chat
-    assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; \}/);
+    assert.match(css, /body\.chat-tab \{ overscroll-behavior: none; overflow: hidden; \}/);
     // composer controls stay compact 44px on mobile
     assert.match(app, /w-\[44px\] h-\[44px\] sm:w-\[54px\]/);
   });
@@ -1346,7 +1361,7 @@ check('data attachment: csv context + seating import detection', () => {
     assert.match(app, /font-display text-\[24px\] sm:text-\[38px\]/);
     assert.match(app, /font-display text-\[27px\] sm:text-\[44px\]/);
     assert.match(app, /font-display text-\[25px\] sm:text-\[34px\]/);
-    assert.match(app, /max-w-\[86%\] sm:max-w-\[68%\] min-w-0[^"]*text-\[14.5px\]/);
+    assert.match(app, /max-w-\[78%\] lg:max-w-\[68%\] min-w-0[^"]*text-\[14px\]/);
     assert.match(css, /@media \(max-width: 639px\) \{[\s\S]*?body \{ font-size: 15px; \}/);
   });
 

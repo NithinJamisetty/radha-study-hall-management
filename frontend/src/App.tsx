@@ -54,6 +54,13 @@ function useKeyboardViewport() {
       document.documentElement.style.setProperty('--vv-offset-top', `${vv ? vv.offsetTop : 0}px`);
       const shrunk = vv ? window.innerHeight - vv.height > 150 : false;
       document.body.classList.toggle('keyboard-open', mobile() && (focused || shrunk));
+      // iOS pans the visual viewport up to reveal the focused composer,
+      // shoving the whole chat screen up. On the chat tab the layout is
+      // already sized to the visual viewport (--vvh + --vv-offset-top
+      // transform in CSS), so pin the document scroll back to the top.
+      if (mobile() && focused && document.body.classList.contains('chat-tab') && window.scrollY !== 0) {
+        window.scrollTo(0, 0);
+      }
     };
     const onFocusIn = (e: FocusEvent) => { if (editable(e.target)) { focused = true; update(); } };
     const onFocusOut = () => {
@@ -1796,7 +1803,7 @@ function DeepuuAvatar({ size = 40, bob = false, mood = 'idle', interactive = fal
 /** Empty-state illustration: little hall of desks under a warm lamp. */
 function ChatIllustration() {
   return (
-    <svg viewBox="0 0 320 170" className="w-full max-w-[210px] sm:max-w-[330px] mx-auto" aria-hidden>
+    <svg viewBox="0 0 320 170" className="w-full max-w-[140px] lg:max-w-[330px] mx-auto" aria-hidden>
       <defs>
         <linearGradient id="chat-illu-floor" x1="0" y1="0" x2="0" y2="1">
           <stop offset="0%" stopColor="#e7f4ee" /><stop offset="100%" stopColor="#cfe7da" />
@@ -1954,7 +1961,9 @@ function Chat({ s }: { s: HallState }) {
       onDragOver={(e) => { e.preventDefault(); setDrag(true); }}
       onDragLeave={() => setDrag(false)}
       onDrop={(e) => { e.preventDefault(); setDrag(false); const f = e.dataTransfer.files?.[0]; if (f) void onFile(f); }}>
-      <div className="chat-hero hero-grad hero-rose hero-anim rounded-[18px] sm:rounded-[26px] px-3.5 py-1 sm:px-5 sm:py-4 text-white flex items-center gap-2.5 sm:gap-3 depth mb-2 sm:mb-3 relative overflow-hidden shrink-0">
+      {/* deepuu animation hero: desktop only — on mobile it eats the
+          messages space, so it is removed entirely below lg */}
+      <div className="chat-hero hero-grad hero-rose hero-anim rounded-[26px] px-5 py-4 text-white hidden lg:flex items-center gap-3 depth mb-3 relative overflow-hidden shrink-0">
         <div className="orb orb-drift w-36 h-36 -right-8 -top-16 bg-gold-400/35" />
         <div className="orb orb-drift-slow w-28 h-28 right-32 -bottom-16 bg-violet-400/30" />
         <div className="relative shrink-0">
@@ -1972,7 +1981,7 @@ function Chat({ s }: { s: HallState }) {
           <Users className="w-3.5 h-3.5 text-gold-300" /> {st.totalStudents} students · {st.empty} empty
         </span>
       </div>
-      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2.5 sm:space-y-3.5 pr-1 pb-2 min-h-0 rounded-[18px] sm:rounded-[26px] px-2.5 sm:px-4 pt-2.5 sm:pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
+      <div ref={messagesRef} className={`chat-bg relative flex-1 overflow-y-auto overscroll-contain space-y-2 lg:space-y-3.5 pb-2 min-h-0 rounded-[18px] lg:rounded-[26px] px-2 lg:px-4 pt-2 lg:pt-3 transition-shadow ${drag ? 'ring-2 ring-gold-400 ring-inset' : ''}`}>
         {s.chat.length === 0 && (
           <div className="card p-4 sm:p-6 rise max-w-xl mx-auto text-center overflow-hidden relative">
             <div className="orb orb-drift w-32 h-32 -right-10 -top-14 bg-gold-400/25" />
@@ -1999,8 +2008,8 @@ function Chat({ s }: { s: HallState }) {
         {s.chat.map((m, i) => (
           <div key={m.id} data-chat-last={i === s.chat.length - 1 ? 'true' : undefined}
             className={`flex items-end gap-1.5 sm:gap-2 ${m.role === 'user' ? 'justify-end msg-in-r' : 'justify-start msg-in-l'}`}>
-            {m.role === 'bot' && <DeepuuAvatar size={34} subtle />}
-            <div className={`max-w-[86%] sm:max-w-[68%] min-w-0 px-3 py-2 sm:px-4 sm:py-3 text-[14.5px] sm:text-[15px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.45] sm:leading-relaxed ${
+            {m.role === 'bot' && <span className="shrink-0 self-end"><DeepuuAvatar size={26} subtle /></span>}
+            <div className={`max-w-[78%] lg:max-w-[68%] min-w-0 px-2.5 py-1.5 lg:px-4 lg:py-3 text-[14px] lg:text-[15px] whitespace-pre-wrap break-words [overflow-wrap:anywhere] leading-[1.4] lg:leading-relaxed ${
               m.role === 'user'
                 ? 'text-white rounded-[22px] rounded-br-md depth'
                 : 'glass-layer rounded-[22px] rounded-bl-md text-slate-800'}`}
@@ -2019,17 +2028,17 @@ function Chat({ s }: { s: HallState }) {
                 </div>
               )}
               {stripChatMarkdown(m.text)}
-              <div className={`text-[10px] mt-1.5 ${m.role === 'user' ? 'text-emerald-100/75 text-right' : 'text-slate-400'}`}>
+              <div className={`text-[9.5px] leading-none mt-1 ${m.role === 'user' ? 'text-emerald-100/75 text-right' : 'text-slate-400'}`}>
                 {formatChatTime(m.at)}
               </div>
               {m.role === 'bot' && m.text.length > 180 && (
-                <button className="chip mt-2 !min-h-[34px] !text-[11px]" onClick={() => copyText(stripChatMarkdown(m.text))}>
+                <button className="chip mt-1.5 !min-h-[28px] !py-1 !px-2.5 !text-[11px]" onClick={() => copyText(stripChatMarkdown(m.text))}>
                   <Copy className="w-3 h-3" /> Copy
                 </button>
               )}
             </div>
             {m.role === 'user' && (
-              <div className="avatar w-[34px] h-[34px] !rounded-full text-[13px] shrink-0"
+              <div className="avatar w-[26px] h-[26px] lg:w-[34px] lg:h-[34px] !rounded-full text-[11px] lg:text-[13px] shrink-0 self-end"
                 style={{ background: avatarGrad(s.userName || 'You') }} aria-hidden>
                 {(s.userName || 'Y').charAt(0).toUpperCase()}
               </div>
@@ -2950,7 +2959,7 @@ export default function App() {
 
       <main className="flex-1 min-w-0 relative z-10">
         {/* mobile sticky glass header */}
-        <header className="lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-[#171442]/85 border-b border-white/10"
+        <header className="mobile-app-header lg:hidden sticky top-0 z-40 backdrop-blur-xl bg-[#171442]/85 border-b border-white/10"
           style={{ paddingTop: 'env(safe-area-inset-top)' }}>
           <div className={`grid grid-cols-[auto_minmax(0,1fr)_auto] items-center gap-x-2.5 gap-y-1.5 px-4 max-w-7xl mx-auto w-full min-w-0 ${tab === 'chat' ? 'py-1' : 'py-2'}`}>
             <LogoMark size={tab === 'chat' ? 28 : 36} />
@@ -3027,7 +3036,7 @@ export default function App() {
           })}
           <button onClick={() => go('chat')} aria-label="Chat with deepuu" aria-current={tab === 'chat' ? 'page' : undefined}
             className="flex flex-col items-center justify-end gap-0 min-h-[44px] text-[10px] font-extrabold text-cream">
-            <span className={`-mt-3 w-[44px] h-[44px] rounded-full flex items-center justify-center text-white ring-[3px] ring-cream shadow-orb transition-transform active:scale-95
+            <span className={`nav-orb -mt-3 w-[44px] h-[44px] rounded-full flex items-center justify-center text-white ring-[3px] ring-cream shadow-orb transition-transform active:scale-95
               ${tab === 'chat' ? 'scale-105' : 'orb-pulse'}`}
               style={{ background: 'linear-gradient(145deg,#fbbf24,#e11d63 48%,#7c3aed 82%,#2563eb 125%)' }}>
               <DeepuuAvatar size={30} bob mood={tab === 'chat' ? 'happy' : 'idle'} />

@@ -516,34 +516,59 @@ body.overlay-open .mobile-bottom-nav { display: none !important; }
    space, and the suggestion chips are not needed while typing. */
 body.keyboard-open .mobile-bottom-nav { display: none !important; }
 body.keyboard-open .chat-chips { display: none !important; }
-body.keyboard-open .chat-hero { padding-top: .5rem; padding-bottom: .5rem; margin-bottom: .5rem; }
+/* While typing on the chat tab the app header goes too — every pixel
+   belongs to the messages + composer above the keyboard. */
+body.keyboard-open.chat-tab .mobile-app-header { display: none !important; }
 
 /* Chat tab: NO position:fixed body lock — on iOS Safari that breaks with
    the keyboard (blank screen, composer stuck at the top). The chat
    container is a normal-flow flex column sized to the viewport instead;
    only the messages area scrolls. */
 @media (max-width: 1023px) {
-  body.chat-tab { overscroll-behavior: none; }
+  /* Chat is a fixed-height flex column; the document itself must never
+     scroll (that is the screen shoving up when the keyboard opens).
+     Only the messages area scrolls. No position:fixed — that blanked
+     iOS chat before. */
+  body.chat-tab { overscroll-behavior: none; overflow: hidden; }
+  body.chat-tab #root { height: 100dvh; overflow: hidden; }
+  /* deepuu animation hero removed on mobile: messages get the space */
+  .chat-hero { display: none !important; }
+  /* slimmer bottom nav on the chat tab so it never crowds the composer:
+     shorter buttons, smaller orb with almost no protrusion */
+  body.chat-tab .mobile-bottom-nav button { min-height: 40px !important; }
+  body.chat-tab .mobile-bottom-nav .nav-orb {
+    width: 36px; height: 36px; margin-top: -6px;
+  }
+  body.chat-tab .mobile-bottom-nav .nav-orb svg { width: 24px; height: 24px; }
 }
 
 /* Chat page fits the *visual* viewport exactly (--vvh is kept in sync with
    visualViewport.height in App.tsx, so it shrinks above the iOS keyboard).
    Full-screen feel: on the chat tab the app header collapses to one compact
-   row (~44px, no chips row), the deepuu hero is slim, suggestion chips show
-   only before the first message — so the messages area gets >=65% of an
-   iPhone screen. Slim bottom nav (~53px + safe-area) below when the
-   keyboard is closed, composer directly above the keyboard when open;
-   only the messages area scrolls. */
+   row (~44px, no chips row), the deepuu animation hero is desktop-only
+   (removed on mobile), suggestion chips show only before the first
+   message — so the messages area gets nearly the whole iPhone screen.
+   Slim bottom nav (~53px + safe-area) below when the keyboard is closed,
+   composer directly above the keyboard when open; only messages scroll. */
 .chat-page {
   display: flex; flex-direction: column;
   /* 100dvh layout, shrunk only by a sane clamped --vvh (see viewport.ts);
      max() guarantees the container can never collapse to a blank strip. */
   height: max(320px, calc(min(100dvh, var(--vvh, 100dvh)) - 44px - env(safe-area-inset-top)));
-  padding-bottom: calc(56px + env(safe-area-inset-bottom));
+  /* composer clears the bottom nav AND its raised centre orb */
+  padding-bottom: calc(74px + env(safe-area-inset-bottom));
   overscroll-behavior: contain;
 }
-body.keyboard-open .chat-page {
-  padding-bottom: 8px;
+@media (max-width: 1023px) {
+  body.keyboard-open.chat-tab .chat-page {
+    /* Header hidden while typing, so chat owns the full visual viewport.
+       iOS may also pan the visual viewport (offsetTop > 0) to reveal the
+       composer — translating by that offset keeps the composer docked
+       directly above the keyboard instead of the screen jumping up. */
+    height: max(320px, min(100dvh, var(--vvh, 100dvh)));
+    padding-bottom: 8px;
+    transform: translateY(var(--vv-offset-top, 0px));
+  }
 }
 .chat-page > .page-enter { flex: 1; min-height: 0; display: flex; flex-direction: column; }
 .chat-shell { flex: 1; min-height: 0; }
